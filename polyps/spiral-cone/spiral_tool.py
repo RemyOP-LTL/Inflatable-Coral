@@ -228,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200 if p else 404, json.dumps(p or {"error": "No such snapshot."}), "application/json")
         elif path.startswith("/out/"):
             parts = path.split("/")[2:]
-            ok = len(parts) == 2 and re.fullmatch(r"[0-9a-f]{12}", parts[0]) and re.fullmatch(r"spiral-cone(-detailed|-outline)?\.(png|svg|dxf|pdf|txt)|spiral-cone-3d\.png", parts[1])
+            ok = len(parts) == 2 and re.fullmatch(r"[0-9a-f]{12}", parts[0]) and re.fullmatch(r"spiral-cone(-detailed|-outline)?\.(png|svg|dxf|pdf|txt)|spiral-cone-3d\.(png|bin)", parts[1])
             f = os.path.join(OUT, *parts) if ok else None
             if f and os.path.isfile(f):
                 ext = f.rsplit(".", 1)[-1]
@@ -320,7 +320,8 @@ PAGE = r"""<!doctype html>
   .reset { background:none; border:none; color:var(--mute); text-decoration:underline; font-weight:400; width:auto; padding:0; margin:8px 0 0; }
   .sticky { position:sticky; top:0; z-index:5; }
   button:disabled { opacity:.4; cursor:default; }
-  .viewer3d { background:#1c1b1a; border-radius:8px; margin-top:10px; } .viewer3d img { display:block; max-width:520px; width:100%; margin:0 auto; background:none; }
+  .viewer3d { background:#1c1b1a; border-radius:8px; margin-top:10px; } .viewer3d canvas { display:block; width:100%; height:640px; cursor:grab; touch-action:none; } .viewer3d canvas:active { cursor:grabbing; }
+  .viewer3d img { display:block; max-width:520px; width:100%; margin:0 auto; background:none; }
   #xs { width:100%; height:520px; background:#1c1b1a; border-radius:8px; touch-action:none; margin-top:6px; user-select:none; } #xs text { font:11px system-ui, sans-serif; fill:#aaa; } #xs .pt { cursor:grab; } #xs .hd { cursor:ns-resize; }
   .saved { color:#2e8b57; font-weight:600; margin:6px 0; }
   .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; margin-bottom:8px; } .seg button { width:auto; margin:0; border:0; border-radius:0; background:var(--bg); color:var(--ink); padding:6px 14px; cursor:pointer; font:inherit; } .seg button.on { background:var(--ink); color:var(--bg); }
@@ -351,7 +352,7 @@ PAGE = r"""<!doctype html>
       <div id="warnings"></div>
       <div class="seg"><button id="v-detailed" class="on" type="button">Detailed</button><button id="v-outline" type="button">Laser cut</button></div>
       <img id="pic" alt="">
-      <div id="pic3dbox"><div class="viewer3d"><img id="pic3d" alt=""></div><p class="derived">The finished cone, inflated: a picture, not a simulation. Two halves lapped together, the flat tip sewn straight across, and each half's fringe blown out over the other. No motion.</p></div>
+      <div id="pic3dbox"><div class="viewer3d"><canvas id="gl3d" title="Drag to spin, scroll to zoom, double-click to reset"></canvas><img id="pic3d" alt="" style="display:none"></div><p class="derived"><b>Drag to spin, scroll to zoom, double-click to reset.</b> The finished cone, inflated: a picture, not a simulation. Two halves lapped together, the flat tip sewn straight across, and each half's fringe blown out over the other. No motion.</p></div>
       <p id="dlhelp" class="derived"></p>
       <p><a id="pdf" href="#">Save PDF</a> &nbsp; <a id="dxf" href="#">Save DXF</a> &nbsp; <a id="svg" href="#">Save SVG</a></p>
       <div id="dlmsg" class="derived"></div>
@@ -497,10 +498,63 @@ async function run() {
 let wantExt = '';
 const HELP = {detailed: 'Exports every line shown (cut, stitch lines, cuff line, labels), true size in mm, no scales or grid.',
               outline: 'Exports only the cut lines the laser follows (outlines, fringe gaps, air and pin holes), true size in mm, no scales or grid.'};
+// ---- the spinnable 3D view (plain WebGL, nothing to install or download)
+const G3 = {az: -62, el: 20, zoom: 1, n: 0, key: '', gl: null};
+function init3d() {
+  const gl = $('gl3d').getContext('webgl', {antialias: true}); if (!gl) return false;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, `attribute vec3 pos, nrm; attribute float grey; uniform vec3 R, U, C, mid; uniform vec3 sc; varying float v;
+    void main() { vec3 q = pos - mid; vec3 L = normalize(C * .55 + U * .85 - R * .55);
+      v = clamp(grey * (.5 + .5 * abs(dot(nrm, L))), 0., 1.); gl_Position = vec4(dot(q, R) * sc.x, dot(q, U) * sc.y, -dot(q, C) * sc.z, 1.); }`));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, 'precision mediump float; varying float v; void main() { gl_FragColor = vec4(v, v, v, 1.); }'));
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return false;
+  gl.useProgram(p);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  for (const [name, size, off] of [['pos', 3, 0], ['nrm', 3, 12], ['grey', 1, 24]]) {
+    const at = gl.getAttribLocation(p, name); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, gl.FLOAT, false, 28, off);
+  }
+  gl.enable(gl.DEPTH_TEST); G3.gl = gl; G3.u = n => gl.getUniformLocation(p, n);
+  return true;
+}
+function paint3d() {
+  const gl = G3.gl, cv = $('gl3d'); if (!gl || !G3.n || !cv.clientWidth) return;
+  const d = window.devicePixelRatio || 1, w = Math.round(cv.clientWidth * d), h = Math.round(cv.clientHeight * d);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h); gl.clearColor(28 / 255, 27 / 255, 26 / 255, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const a = G3.az * Math.PI / 180, e = G3.el * Math.PI / 180;
+  const C = [Math.cos(e) * Math.cos(a), Math.cos(e) * Math.sin(a), Math.sin(e)], R = [-Math.sin(a), Math.cos(a), 0];
+  const U = [C[1] * R[2] - C[2] * R[1], C[2] * R[0] - C[0] * R[2], C[0] * R[1] - C[1] * R[0]];
+  const s = G3.zoom * Math.min(w, h) / (2 * G3.rad * 1.02);                 // pixels per mm
+  gl.uniform3fv(G3.u('C'), C); gl.uniform3fv(G3.u('R'), R); gl.uniform3fv(G3.u('U'), U); gl.uniform3fv(G3.u('mid'), G3.mid);
+  gl.uniform3f(G3.u('sc'), 2 * s / w, 2 * s / h, 1 / (G3.rad * 2));
+  gl.drawArrays(gl.TRIANGLES, 0, G3.n);
+}
+async function load3d() {
+  const key = curKey; if (G3.key === key) { paint3d(); return; }
+  if (!G3.gl && !init3d()) { $('gl3d').style.display = 'none'; $('pic3d').style.display = ''; $('pic3d').src = '/out/' + key + '/spiral-cone-3d.png'; return; }
+  const buf = await fetch('/out/' + key + '/spiral-cone-3d.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
+  if (!buf || key !== curKey) return;
+  const f = new Float32Array(buf), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < f.length; i += 7) for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], f[i + j]); hi[j] = Math.max(hi[j], f[i + j]); }
+  G3.mid = lo.map((v, j) => (v + hi[j]) / 2);
+  G3.rad = 0;                                                             // furthest point from the middle, so it never clips while spinning
+  for (let i = 0; i < f.length; i += 7) G3.rad = Math.max(G3.rad, Math.hypot(f[i] - G3.mid[0], f[i + 1] - G3.mid[1], f[i + 2] - G3.mid[2]));
+  G3.gl.bufferData(G3.gl.ARRAY_BUFFER, f, G3.gl.STATIC_DRAW);
+  G3.n = f.length / 7; G3.key = key; paint3d();
+}
+{ const cv = $('gl3d'); let last = null;
+  cv.addEventListener('pointerdown', e => { last = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); e.preventDefault(); });
+  cv.addEventListener('pointermove', e => { if (!last) return; G3.az -= (e.clientX - last[0]) * .5; G3.el = Math.max(-85, Math.min(85, G3.el + (e.clientY - last[1]) * .5)); last = [e.clientX, e.clientY]; paint3d(); });
+  cv.addEventListener('pointerup', () => last = null); cv.addEventListener('pointercancel', () => last = null);
+  cv.addEventListener('wheel', e => { e.preventDefault(); G3.zoom = Math.max(.5, Math.min(8, G3.zoom * Math.exp(-e.deltaY * .002))); paint3d(); }, {passive: false});
+  cv.addEventListener('dblclick', () => { G3.az = -62; G3.el = 20; G3.zoom = 1; paint3d(); });
+  window.addEventListener('resize', paint3d); }
 function showView() {
   $('v-detailed').classList.toggle('on', view === 'detailed'); $('v-outline').classList.toggle('on', view === 'outline');
-  if (curKey) { $('pic').src = '/out/' + curKey + '/spiral-cone' + (view === 'outline' ? '-outline' : '') + '.png'; $('pic3d').src = '/out/' + curKey + '/spiral-cone-3d.png'; }
+  if (curKey) { $('pic').src = '/out/' + curKey + '/spiral-cone' + (view === 'outline' ? '-outline' : '') + '.png'; load3d(); }
   $('pic3dbox').style.display = view === 'detailed' ? '' : 'none';
+  paint3d();
   $('dlhelp').textContent = HELP[view];
 }
 $('v-detailed').onclick = () => { view = 'detailed'; showView(); };

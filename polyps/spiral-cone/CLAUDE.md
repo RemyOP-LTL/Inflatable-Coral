@@ -14,7 +14,7 @@ The "cone worm" polyp: flat pattern tool and Mac app (`~/Applications/Cone Worm.
 
 ## Files
 - `spiral_cone.py`: all the pattern maths and the PDF/DXF/SVG writers. `python3 spiral_cone.py --out folder`; `CONE="TWIST_ON=1,..."` changes settings.
-- `cone_3d.py`: the still picture of the inflated worm (not a simulation).
+- `cone_3d.py`: the picture of the inflated worm (not a simulation): a still image plus the same patches as `spiral-cone-3d.bin`, which the page spins (drag, scroll, double-click; plain WebGL, no downloads).
 - `spiral_tool.py`: the page (input tiles, draggable cross-section, Detailed / Laser cut views, snapshots, save to a chosen place).
 - `cone_window.py`, `install-app.sh`, `icon/`: the Mac window app.
 - `snapshots/old-design/` (local only): snapshots of the old design. They do not load into the new one.

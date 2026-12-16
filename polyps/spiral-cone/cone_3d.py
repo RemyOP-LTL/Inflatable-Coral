@@ -17,7 +17,8 @@ def _smooth(t):
     return t * t * (3 - 2 * t)
 
 
-def draw(ax, c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, cuff_d, azim=-62, elev=20, seed=11):
+def mesh(c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, cuff_d, seed=11):
+    """Every patch of the worm in 3D: (corners (n, 4, 3), grey level per patch (n,), how many of them are the body)."""
     rng = np.random.default_rng(seed)
     z_lo = -cuff_h
     nz, nt = 200, 220
@@ -43,24 +44,9 @@ def draw(ax, c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, cuff_d, az
     th = np.linspace(0, 2 * math.pi, nt + 1)
     P = np.stack([surf(th, z, r) for z, r in zip(zg, R)])
 
-    a_rad, e_rad = math.radians(azim), math.radians(elev)
-    cam = np.array([math.cos(e_rad) * math.cos(a_rad), math.cos(e_rad) * math.sin(a_rad), math.sin(e_rad)])
-    right = np.array([-math.sin(a_rad), math.cos(a_rad), 0.0])
-    up = np.cross(cam, right)
-    light = cam * 0.55 + up * 0.85 - right * 0.55
-    light /= np.linalg.norm(light)
-    proj = lambda p: np.stack([p @ right, p @ up], axis=-1)
-
-    def shade(n, base, k=1.0):
-        return np.clip(base * (0.5 + 0.5 * abs(float(n @ light))) * k, 0, 1)
-
-    polys, depth, colors, widths = [], [], [], []
-    body = np.ones(3)
+    quads, greys = [], []
     A, B, C, D = P[:-1, :-1], P[1:, :-1], P[1:, 1:], P[:-1, 1:]
-    nrm = np.cross(C - A, D - B)
-    nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True) + 1e-12
-    cen = (A + B + C + D) / 4
-    sx = proj(np.stack([A, B, C, D], axis=-2))
+    corners = np.stack([A, B, C, D], axis=-2)
     zc, thc = (zg[:-1] + zg[1:]) / 2, (th[:-1] + th[1:]) / 2
     for i in range(nz - 1):
         r = max(float((R[i] + R[i + 1]) / 2), 1.0)
@@ -74,7 +60,8 @@ def draw(ax, c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, cuff_d, az
                 k = min(k, 0.78)
             if zc[i] > c.L - 0.7:
                 k = min(k, 0.78)                                          # only a faint crease where the tip is sewn
-            polys.append(sx[i, j]); depth.append(float(cen[i, j] @ cam)); colors.append(shade(nrm[i, j], body, k)); widths.append(0.5)
+            quads.append(corners[i, j]); greys.append(k)
+    n_body = len(quads)
 
     n_str = max(4, min(int(n_strands), 220))
     nseg = 16
@@ -104,7 +91,7 @@ def draw(ax, c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, cuff_d, az
                 pts.append(pos + np.array([0, 0, 1.0]) * lat)
                 tans.append(t)
             tans.append(tans[-1])
-            base = body * (0.84 + 0.16 * rng.random())
+            base = 0.84 + 0.16 * rng.random()
             hw = 0.46 * strand
             wd = []
             for t in tans:
@@ -112,13 +99,41 @@ def draw(ax, c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, cuff_d, az
                 wd.append(w / (np.linalg.norm(w) + 1e-12))
             for k in range(nseg):
                 q = np.array([pts[k] - wd[k] * hw, pts[k + 1] - wd[k + 1] * hw, pts[k + 1] + wd[k + 1] * hw, pts[k] + wd[k] * hw])
-                nn = np.cross(q[1] - q[0], q[3] - q[0]); nn /= np.linalg.norm(nn) + 1e-12
-                polys.append(proj(q)); depth.append(float(q.mean(axis=0) @ cam) + 0.8); colors.append(shade(nn, base)); widths.append(0.4)
+                quads.append(q); greys.append(base)
+    return np.array(quads), np.array(greys), n_body
 
+
+def normals(Q):
+    n = np.cross(Q[:, 2] - Q[:, 0], Q[:, 3] - Q[:, 1])
+    return n / (np.linalg.norm(n, axis=1, keepdims=True) + 1e-12)
+
+
+def write_mesh(path, Q, greys):
+    """For the spinnable view in the page: raw 32-bit floats, two triangles per patch, per corner x y z, normal, grey."""
+    idx = [0, 1, 2, 0, 2, 3]
+    V = Q[:, idx, :]
+    N = np.repeat(normals(Q)[:, None, :], 6, axis=1)
+    G = np.repeat(greys[:, None, None], 6, axis=1)
+    np.concatenate([V, N, G], axis=2).astype("<f4").tofile(path)
+
+
+def draw(ax, Q, greys, n_body, azim=-62, elev=20):
+    """The still picture: project each patch, sort far to near, paint."""
+    a_rad, e_rad = math.radians(azim), math.radians(elev)
+    cam = np.array([math.cos(e_rad) * math.cos(a_rad), math.cos(e_rad) * math.sin(a_rad), math.sin(e_rad)])
+    right = np.array([-math.sin(a_rad), math.cos(a_rad), 0.0])
+    up = np.cross(cam, right)
+    light = cam * 0.55 + up * 0.85 - right * 0.55
+    light /= np.linalg.norm(light)
+    polys = np.stack([Q @ right, Q @ up], axis=-1)
+    depth = Q.mean(axis=1) @ cam
+    depth[n_body:] += 0.8
+    g = np.clip(greys * (0.5 + 0.5 * np.abs(normals(Q) @ light)), 0, 1)
+    colors = np.repeat(g[:, None], 3, axis=1)
+    widths = np.where(np.arange(len(Q)) < n_body, 0.5, 0.4)
     order = np.argsort(depth)
-    ax.add_collection(PolyCollection([polys[i] for i in order], facecolors=[colors[i] for i in order],
-                                     edgecolors=[colors[i] for i in order], linewidths=[widths[i] for i in order], antialiaseds=True))
-    allp = np.vstack(polys)
+    ax.add_collection(PolyCollection(polys[order], facecolors=colors[order], edgecolors=colors[order], linewidths=widths[order], antialiaseds=True))
+    allp = polys.reshape(-1, 2)
     pad = 0.04 * np.ptp(allp, axis=0).max()
     ax.set_xlim(allp[:, 0].min() - pad, allp[:, 0].max() + pad)
     ax.set_ylim(allp[:, 1].min() - pad, allp[:, 1].max() + pad)

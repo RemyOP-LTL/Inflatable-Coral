@@ -569,8 +569,10 @@ def draw_picture(path, c, info):
     BG = "#1c1b1a"
     fig = plt.figure(figsize=(8, 9.5), facecolor=BG)
     ax = fig.add_axes([0, 0, 1, 1], facecolor=BG)
-    cone_3d.draw(ax, c, info["F"], info["strand"], info["n_slits"], FRILL_WAVE, FRILL_WAVE_LENGTH, info["s0"], info["s1"],
-                 CUFF_HEIGHT, CUFF_DIAMETER)
+    Q, greys, n_body = cone_3d.mesh(c, info["F"], info["strand"], info["n_slits"], FRILL_WAVE, FRILL_WAVE_LENGTH, info["s0"], info["s1"],
+                                    CUFF_HEIGHT, CUFF_DIAMETER)
+    cone_3d.write_mesh(os.path.splitext(path)[0] + ".bin", Q, greys)     # the same patches, for spinning in the page
+    cone_3d.draw(ax, Q, greys, n_body)
     fig.savefig(path, dpi=130, facecolor=BG)
     plt.close(fig)
 
