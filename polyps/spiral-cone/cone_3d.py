@@ -1,7 +1,7 @@
 """A picture of the finished, inflated cone worm (no motion): white shaded fabric on a dark background.
 
 What it shows:
-  * The cone at the radius the pattern gives (cuff included), with the flat tip pinched shut where it is sewn straight across.
+  * The cone at the radius the pattern gives (cuff included), with the flat tip sewn straight across and the allowance inside.
   * The two lap seams as darker lines (straight, or twisted).
   * The fringe of each half: one strand per strand width along its seam. Each strand leaves the seam lying over the other half,
     then is blown out and up by the air. Randomly spread, with the pattern's wave and true length.
@@ -32,10 +32,12 @@ def draw(ax, c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, cuff_d, az
     e2 = np.array([-math.sin(top_dir), math.cos(top_dir), 0.0])
 
     def surf(theta, z, r):
-        w = _smooth((z - (c.L - pinch)) / pinch)
+        t = np.clip((z - (c.L - pinch)) / pinch, 0, 1)
         a = theta - top_dir
-        p = r * (1 + w * (math.pi / 2 - 1)) * np.cos(a)[..., None] * e1 + r * (1 - 0.95 * w) * np.sin(a)[..., None] * e2
-        p[..., 2] = z
+        wide = r * (1 + 0.3 * _smooth(t)) * (1 - 0.22 * _smooth((t - 0.75) / 0.25))     # corners tuck in: the allowance is inside
+        deep = r * math.sqrt(max(1 - float(t) ** 2.6, 0.0))                               # both faces round over into the seam
+        p = wide * np.cos(a)[..., None] * e1 + deep * np.sin(a)[..., None] * e2
+        p[..., 2] = z - 5.0 * float(_smooth((t - 0.6) / 0.4)) * np.abs(np.cos(a)) ** 6    # soft, rounded corners
         return p
 
     th = np.linspace(0, 2 * math.pi, nt + 1)
@@ -50,7 +52,7 @@ def draw(ax, c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, cuff_d, az
     proj = lambda p: np.stack([p @ right, p @ up], axis=-1)
 
     def shade(n, base, k=1.0):
-        return np.clip(base * (0.5 + 0.6 * abs(float(n @ light))) * k, 0, 1)
+        return np.clip(base * (0.5 + 0.5 * abs(float(n @ light))) * k, 0, 1)
 
     polys, depth, colors, widths = [], [], [], []
     body = np.ones(3)
@@ -70,8 +72,8 @@ def draw(ax, c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, cuff_d, az
             k = 1.0 - 0.28 * math.exp(-(d[j] / 1.2) ** 2)
             if abs(zc[i]) < 1.2 and not c.built_in:
                 k = min(k, 0.78)
-            if zc[i] > c.L - 1.6:
-                k = min(k, 0.7)
+            if zc[i] > c.L - 0.7:
+                k = min(k, 0.78)                                          # only a faint crease where the tip is sewn
             polys.append(sx[i, j]); depth.append(float(cen[i, j] @ cam)); colors.append(shade(nrm[i, j], body, k)); widths.append(0.5)
 
     n_str = max(4, min(int(n_strands), 220))
