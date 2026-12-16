@@ -28,32 +28,32 @@ import spiral_cone as S
 
 # (section, setting, label, unit, min, max, step)  -- all lengths in millimetres, except the fabric width (inches)
 FIELDS = [
-    ("Cone shape", "LENGTH", "Cone length", "mm", 100, 800, 5),
+    ("Cone shape", "LENGTH", "Height (cuff line to tip)", "mm", 60, 800, 5),
     ("Cone shape", "BASE_DIAMETER", "Cuff line diameter", "mm", 50, 300, 1),
-    ("Cone shape", "TIP_DIAMETER", "Tip diameter", "mm", 0, 150, 5),
-    ("Cone shape", "CUFF_HEIGHT", "Cuff height", "mm", 25, 125, 5),
-    ("Cone shape", "CUFF_IN_STRIP", "Separate cuff", "toggle", 0, 1, 1),
-    ("Seam", "PITCH_BASE", "Pitch at the base", "mm", 10, 200, 1),
-    ("Seam", "PITCH_TIP", "Pitch at the end of the spiral", "mm", 10, 200, 1),
-    ("Seam", "PITCH_CURVE", "Pitch curve", "", 0.3, 3, 0.1),
-    ("Seam", "STRAIGHT_LENGTH", "Straight seam length", "mm", 0, 150, 5),
-    ("Seam", "TRANSITION", "Spiral to straight blend", "mm", 0, 150, 5),
-    ("Seam", "SEAM", "Seam allowance", "mm", 6, 25, 1),
-    ("Seam", "NOTCH_DEPTH", "Seam notch depth (0 = none)", "mm", 0, 25, 1),
-    ("Seam", "NOTCH_SPACING_BASE", "Notch spacing at the base (about)", "mm", 10, 300, 5),
-    ("Seam", "NOTCH_SPACING_TIP", "Notch spacing at the tip end (about)", "mm", 5, 150, 5),
-    ("Seam", "FABRIC_WIDTH", "Fabric width (fit check)", "in", 20, 120, 1),
-    ("Frill", "FRILL_START", "Frill starts at (up from cuff line)", "mm", 0, 225, 5),
-    ("Frill", "FRILL_END_FROM_TIP", "Frill ends at (distance from tip)", "mm", 0, 300, 5),
-    ("Frill", "RUFFLE_WIDTH", "Frill strip width (cut)", "mm", 25, 150, 1),
-    ("Frill", "FRINGE_WIDTH", "Fringe strip width", "mm", 3, 25, 0.5),
+    ("Cone shape", "TIP_DIAMETER", "Flat tip diameter", "mm", 10, 150, 1),
+    ("Cuff", "CUFF_HEIGHT", "Cuff height", "mm", 10, 150, 5),
+    ("Cuff", "CUFF_IN_STRIP", "Separate cuff", "toggle", 0, 1, 1),
+    ("Cuff", "CUFF_DIAMETER", "Open end diameter (separate cuff)", "mm", 40, 320, 1),
+    ("Seams", "TWIST_ON", "Twisted seams", "toggle", 0, 1, 1),
+    ("Seams", "TWIST_DEG", "Twist, cuff line to tip", "deg", -360, 360, 5),
+    ("Seams", "UNDERLAP", "Underlap (holed half, inside)", "mm", 3, 30, 1),
+    ("Seams", "LAP_OVER", "Fringe half past the stitch line", "mm", 1, 20, 0.5),
+    ("Seams", "SEAM", "Tip and cuff seam allowance", "mm", 6, 25, 1),
+    ("Seams", "FABRIC_WIDTH", "Fabric width (fit check)", "in", 20, 120, 1),
+    ("Frill", "FRILL_START", "Frill starts at (up from cuff line)", "mm", 0, 600, 5),
+    ("Frill", "FRILL_END_FROM_TIP", "Frill ends at (distance from tip)", "mm", 0, 600, 5),
+    ("Frill", "FRILL_LENGTH", "Fringe strand length", "mm", 15, 150, 5),
+    ("Frill", "FRINGE_WIDTH", "Fringe strand width", "mm", 3, 25, 0.5),
     ("Frill", "FRILL_WAVE", "Fringe wave height (0 = straight)", "mm", 0, 10, 0.5),
     ("Frill", "FRILL_WAVE_LENGTH", "Fringe wave length", "mm", 10, 100, 5),
     ("Sacrificial strip", "SACRIFICE_STRIP_WIDTH", "Strip width (0 = none)", "mm", 0, 10, 0.5),
     ("Sacrificial strip", "SACRIFICE_CONNECTOR_WIDTH", "Bridge width", "mm", 0.5, 5, 0.5),
     ("Sacrificial strip", "SACRIFICE_CONNECTOR_LENGTH", "Bridge length", "mm", 0.5, 5, 0.5),
-    ("Tabs", "TAB_SIZE", "Tab size", "mm", 6, 25, 1),
-    ("Tabs", "TAB_SPACING", "Tab spacing", "mm", 50, 300, 5),
+    ("Air holes", "AIR_HOLE_DIAMETER", "Hole diameter (0 = none)", "mm", 0, 3, 0.1),
+    ("Air holes", "AIR_HOLE_SPACING", "Hole spacing", "mm", 2, 40, 0.5),
+    ("Air holes", "AIR_HOLE_OFFSET", "Distance from the stitch line", "mm", 3, 40, 0.5),
+    ("Alignment", "PIN_HOLE_DIAMETER", "Pin hole diameter (0 = none)", "mm", 0, 4, 0.5),
+    ("Alignment", "PIN_SPACING", "Pin station spacing", "mm", 15, 150, 5),
 ]
 DEFAULTS = {k: getattr(S, k) for k in S.NAMES}
 PAGE_DEFAULTS = dict(DEFAULTS, FABRIC_WIDTH=round(DEFAULTS["FABRIC_WIDTH"] / 25.4, 3))   # the page shows fabric width in inches
@@ -292,7 +292,7 @@ class Handler(BaseHTTPRequestHandler):
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spiral-cone polyp tool</title>
+<title>Cone Worm</title>
 <style>
   :root { --bg:#f6f4f1; --card:#fff; --ink:#222; --mute:#6b665f; --line:#ddd8d0; --accent:#c4492f; --blue:#2b6cb0; }
   @media (prefers-color-scheme: dark) { :root { --bg:#1b1a19; --card:#262523; --ink:#eee; --mute:#a59f96; --line:#3a3835; --accent:#e5694e; --blue:#6aa7e8; } }
@@ -321,6 +321,7 @@ PAGE = r"""<!doctype html>
   .sticky { position:sticky; top:0; z-index:5; }
   button:disabled { opacity:.4; cursor:default; }
   .viewer3d { background:#1c1b1a; border-radius:8px; margin-top:10px; } .viewer3d img { display:block; max-width:520px; width:100%; margin:0 auto; background:none; }
+  #xs { width:100%; height:520px; background:#1c1b1a; border-radius:8px; touch-action:none; margin-top:6px; user-select:none; } #xs text { font:11px system-ui, sans-serif; fill:#aaa; } #xs .pt { cursor:grab; } #xs .hd { cursor:ns-resize; }
   .saved { color:#2e8b57; font-weight:600; margin:6px 0; }
   .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; margin-bottom:8px; } .seg button { width:auto; margin:0; border:0; border-radius:0; background:var(--bg); color:var(--ink); padding:6px 14px; cursor:pointer; font:inherit; } .seg button.on { background:var(--ink); color:var(--bg); }
   dialog { border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); padding:16px; max-width:380px; } dialog input[type=text] { width:100%; box-sizing:border-box; font:inherit; padding:6px; margin-top:6px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); }
@@ -329,7 +330,7 @@ PAGE = r"""<!doctype html>
   .sw { display:inline-flex; align-items:center; gap:6px; font-weight:400; } .sw input { position:absolute; opacity:0; } .sw .track { width:36px; height:20px; border-radius:10px; background:var(--line); position:relative; transition:.15s; } .sw .track::after { content:''; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:.15s; } .sw input:checked + .track { background:var(--accent); } .sw input:checked + .track::after { left:18px; }
   .derived { font-size:13px; color:var(--mute); }
 </style></head><body>
-<header><h1>Cone worm</h1><span class="derived">Spiral-cone polyp pattern. Sizes in millimetres. Type them, press Rebuild, pick Detailed or Laser cut, save the PDF for the laser.</span>
+<header><h1>Cone worm</h1><span class="derived">Cone worm in two identical halves with built-in fringe. Sizes in millimetres. Type them, press Rebuild, pick Detailed or Laser cut, save the PDF for the laser.</span>
   <span id="ver" class="derived" style="margin-left:auto"></span>
   <button id="refresh-btn" title="Load the newest version of the tool (anything Claude changed or pushed)">Refresh tool</button>
   <span id="refresh-msg" class="derived"></span></header>
@@ -344,11 +345,13 @@ PAGE = r"""<!doctype html>
     <div id="sections"></div>
   </div>
   <div class="results">
+    <div class="card"><h2>Cross-section <span class="derived">Drag the points: the tip (height and width), the cuff line (width), the cuff bottom (height, and width if the cuff is separate) and the two orange squares (where the frill starts and ends). The numbers on the left follow, and it rebuilds when you let go.</span></h2>
+      <svg id="xs" viewBox="0 0 640 520" preserveAspectRatio="xMidYMid meet"></svg></div>
     <div class="card" id="card"><h2>Pattern <span id="busy" class="derived"></span></h2>
       <div id="warnings"></div>
       <div class="seg"><button id="v-detailed" class="on" type="button">Detailed</button><button id="v-outline" type="button">Laser cut</button></div>
       <img id="pic" alt="">
-      <div id="pic3dbox"><div class="viewer3d"><img id="pic3d" alt=""></div><p class="derived">The finished cone, inflated: a picture, not a simulation. The spiral seam winds up the cone and the frill strands stand out from it, blown up by air from the base. No motion.</p></div>
+      <div id="pic3dbox"><div class="viewer3d"><img id="pic3d" alt=""></div><p class="derived">The finished cone, inflated: a picture, not a simulation. Two halves lapped together, the flat tip sewn straight across, and each half's fringe blown out over the other. No motion.</p></div>
       <p id="dlhelp" class="derived"></p>
       <p><a id="pdf" href="#">Save PDF</a> &nbsp; <a id="dxf" href="#">Save DXF</a> &nbsp; <a id="svg" href="#">Save SVG</a></p>
       <div id="dlmsg" class="derived"></div>
@@ -366,19 +369,21 @@ const $ = id => document.getElementById(id);
 const vals = {...META.defaults};
 let seq = 0;
 const secs = {};
+var XS = {W: 640, H: 520, ml: 60, mr: 40, mt: 24, mb: 40}, xsFrozen = null, xsDrag = null;
 let built = '', curKey = '', snapNames = [], view = 'detailed', named = null;   // named = {cfg, name}: the settings that already have a saved snapshot name
 
-function refreshBtn() { $('rebuild').disabled = JSON.stringify(vals) === built; }
+function refreshBtn() { $('rebuild').disabled = JSON.stringify(vals) === built; greyOut(); drawProfile(); }
 for (const [sec, name, label, unit, lo, hi, step] of META.fields) {
   if (!secs[sec]) { const c = document.createElement('div'); c.className = 'card'; c.style.marginTop = '12px'; c.innerHTML = `<h2>${sec}</h2>`; $('sections').appendChild(c); secs[sec] = c; }
   const d = document.createElement('div'); d.className = 'field';
-  if (unit === 'toggle') {          // Separate cuff: Yes = the cuff is its own band (CUFF_IN_STRIP = 0)
+  if (unit === 'toggle') {          // Yes/No switch. "Separate cuff" is stored the other way round (CUFF_IN_STRIP = 0 means yes)
+    const on = name === 'CUFF_IN_STRIP' ? 0 : 1;
     d.innerHTML = `<label>${label}<span class="sw"><span id="t-${name}-txt"></span><input type="checkbox" id="n-${name}"><span class="track"></span></span></label>`;
     secs[sec].appendChild(d);
     const cb = d.querySelector('input');
-    const show = () => { cb.checked = vals[name] === 0; $('t-' + name + '-txt').textContent = cb.checked ? 'Yes' : 'No'; };
+    const show = () => { cb.checked = vals[name] === on; $('t-' + name + '-txt').textContent = cb.checked ? 'Yes' : 'No'; };
     show();
-    cb.onchange = () => { vals[name] = cb.checked ? 0 : 1; show(); refreshBtn(); };
+    cb.onchange = () => { vals[name] = cb.checked ? on : 1 - on; show(); refreshBtn(); };
     continue;
   }
   d.innerHTML = `<label>${label}<span><input type="number" id="n-${name}" min="${lo}" max="${hi}" step="${step}"> ${unit}</span></label>`;
@@ -391,10 +396,71 @@ for (const [sec, name, label, unit, lo, hi, step] of META.fields) {
 function sync() {
   for (const [, name, , unit] of META.fields) {
     const el = $('n-' + name);
-    if (unit === 'toggle') { el.checked = vals[name] === 0; $('t-' + name + '-txt').textContent = el.checked ? 'Yes' : 'No'; }
+    if (unit === 'toggle') { el.checked = vals[name] === (name === 'CUFF_IN_STRIP' ? 0 : 1); $('t-' + name + '-txt').textContent = el.checked ? 'Yes' : 'No'; }
     else el.value = +(+vals[name]).toFixed(3);
   }
+  greyOut(); drawProfile();
 }
+function greyOut() {                 // boxes that do nothing right now are greyed out
+  const grey = {TWIST_DEG: !vals.TWIST_ON, CUFF_DIAMETER: vals.CUFF_IN_STRIP === 1};
+  for (const [name, off] of Object.entries(grey)) { const el = $('n-' + name); if (el) { el.disabled = off; el.closest('.field').style.opacity = off ? .4 : 1; } }
+}
+// ---- cross-section: drag the points to shape the cone, the cuff and where the frill runs
+function xsPts(v) {
+  const rTip = v.TIP_DIAMETER / 2, rBase = v.BASE_DIAMETER / 2;
+  const rOpen = v.CUFF_IN_STRIP === 1 ? rBase + (rBase - rTip) * v.CUFF_HEIGHT / v.LENGTH : v.CUFF_DIAMETER / 2;
+  return {open: [-v.CUFF_HEIGHT, rOpen], base: [0, rBase], tip: [v.LENGTH, rTip]};
+}
+function xsGeom(v) {
+  if (xsFrozen) return xsFrozen;
+  const P = xsPts(v), rmax = Math.max(P.open[1], P.base[1]) + 30, span = v.LENGTH + v.CUFF_HEIGHT;
+  const sc = Math.min((XS.W - XS.ml - XS.mr) / (2 * rmax), (XS.H - XS.mt - XS.mb) / (span * 1.02));
+  return {sc, cx: XS.ml + (XS.W - XS.ml - XS.mr) / 2, z0: XS.H - XS.mb - v.CUFF_HEIGHT * sc};
+}
+function drawProfile() {
+  const svg = $('xs'); if (!svg) return;
+  const v = vals; if (!(v.LENGTH > 0 && v.BASE_DIAMETER > 0 && v.TIP_DIAMETER >= 0 && v.CUFF_HEIGHT >= 0)) return;
+  const P = xsPts(v), g = xsGeom(v), X = r => g.cx + r * g.sc, Y = z => g.z0 - z * g.sc;
+  let h = '';
+  const step = v.LENGTH > 400 ? 100 : 50;
+  for (let z = 0; z <= v.LENGTH + 0.1; z += step) h += `<line x1="${XS.ml - 8}" x2="${XS.W - XS.mr}" y1="${Y(z)}" y2="${Y(z)}" stroke="#fff" stroke-opacity=".08"/><text x="${XS.ml - 12}" y="${Y(z) + 4}" text-anchor="end">${z}</text>`;
+  h += `<line x1="${g.cx}" x2="${g.cx}" y1="${Y(P.open[0])}" y2="${Y(v.LENGTH)}" stroke="#888" stroke-dasharray="6 5"/>`;
+  const side = s => `M${X(s * P.open[1])} ${Y(P.open[0])} L${X(s * P.base[1])} ${Y(0)} L${X(s * P.tip[1])} ${Y(v.LENGTH)}`;
+  h += `<path d="${side(-1)}" fill="none" stroke="#6aa7e8" stroke-opacity=".55" stroke-width="2"/><path d="${side(1)}" fill="none" stroke="#6aa7e8" stroke-width="2.5"/>`;
+  h += `<line x1="${X(-P.tip[1])}" x2="${X(P.tip[1])}" y1="${Y(v.LENGTH)}" y2="${Y(v.LENGTH)}" stroke="#bbb" stroke-width="2"/>`;
+  h += `<line x1="${X(-P.base[1])}" x2="${X(P.base[1])}" y1="${Y(0)}" y2="${Y(0)}" stroke="#bbb" stroke-dasharray="3 3"/><text x="${X(-P.base[1]) - 8}" y="${Y(0) + 4}" text-anchor="end">cuff line</text>`;
+  const rAt = z => P.base[1] + (P.tip[1] - P.base[1]) * z / v.LENGTH;
+  const z1 = v.FRILL_START, z2 = v.LENGTH - v.FRILL_END_FROM_TIP;
+  if (z2 > z1) h += `<line x1="${X(rAt(z1)) + 10}" y1="${Y(z1)}" x2="${X(rAt(z2)) + 10}" y2="${Y(z2)}" stroke="#e5694e" stroke-width="4" stroke-opacity=".8"/>`;
+  for (const [id, z, word] of [['f1', z1, 'frill starts'], ['f2', z2, 'frill ends']])
+    h += `<rect class="hd" data-id="${id}" x="${X(rAt(z)) + 4}" y="${Y(z) - 6}" width="12" height="12" fill="#e5694e" stroke="#1c1b1a"/><text x="${X(rAt(z)) + 22}" y="${Y(z) + 4}">${word} ${Math.round(z)}</text>`;
+  const dot = (id, z, r, fill, label, dy) => `<circle class="pt" data-id="${id}" cx="${X(-r)}" cy="${Y(z)}" r="8" fill="${fill}" stroke="#1c1b1a" stroke-width="2"/><circle cx="${X(r)}" cy="${Y(z)}" r="4" fill="${fill}" fill-opacity=".4"/><text x="${X(-r) - 12}" y="${Y(z) + dy}" text-anchor="end" fill="#eee">${label}</text>`;
+  h += dot('tip', v.LENGTH, P.tip[1], '#ff6a5c', `tip: Ø${Math.round(v.TIP_DIAMETER)}, ${Math.round(v.LENGTH)} up`, -8);
+  h += dot('base', 0, P.base[1], '#ffffff', `Ø${Math.round(v.BASE_DIAMETER)}`, -10);
+  h += dot('open', P.open[0], P.open[1], '#ff6a5c', `cuff: Ø${Math.round(P.open[1] * 2)}, ${Math.round(v.CUFF_HEIGHT)} tall`, 18);
+  svg.innerHTML = h;
+}
+$('xs').addEventListener('pointerdown', e => {
+  const t = e.target.closest('[data-id]'); if (!t) return;
+  xsFrozen = xsGeom(vals); xsDrag = t.dataset.id; $('xs').setPointerCapture(e.pointerId);      // keep the scale still while dragging
+  e.preventDefault();
+});
+$('xs').addEventListener('pointermove', e => {
+  if (!xsDrag) return;
+  const svg = $('xs'), pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+  const q = pt.matrixTransform(svg.getScreenCTM().inverse()), g = xsFrozen;
+  const z = (g.z0 - q.y) / g.sc, d = Math.abs((q.x - g.cx) / g.sc) * 2;
+  const clamp = (x, a, b) => Math.round(Math.min(Math.max(x, a), b));
+  if (xsDrag === 'tip') { vals.LENGTH = clamp(z, 60, 800); vals.TIP_DIAMETER = clamp(d, 10, vals.BASE_DIAMETER - 5); }
+  else if (xsDrag === 'base') vals.BASE_DIAMETER = clamp(d, Math.max(50, vals.TIP_DIAMETER + 5), 300);
+  else if (xsDrag === 'open') { vals.CUFF_HEIGHT = clamp(-z, 10, 150); if (vals.CUFF_IN_STRIP !== 1) vals.CUFF_DIAMETER = clamp(d, 40, 320); }
+  else if (xsDrag === 'f1') vals.FRILL_START = clamp(z, 0, vals.LENGTH - vals.FRILL_END_FROM_TIP - 20);
+  else if (xsDrag === 'f2') vals.FRILL_END_FROM_TIP = clamp(vals.LENGTH - z, 0, vals.LENGTH - vals.FRILL_START - 20);
+  sync(); refreshBtn();
+});
+function xsEnd() { if (!xsDrag) return; xsDrag = null; xsFrozen = null; drawProfile(); if (!$('rebuild').disabled) run(); }
+$('xs').addEventListener('pointerup', xsEnd); $('xs').addEventListener('pointercancel', xsEnd);
+greyOut(); drawProfile();
 $('reset').onclick = () => { Object.assign(vals, META.defaults); sync(); run(); };
 $('rebuild').onclick = () => run();
 async function loadSnaps(select) {
@@ -429,8 +495,8 @@ async function run() {
 
 // Downloads: name and save a snapshot of the built pattern first (the name goes into the file name)
 let wantExt = '';
-const HELP = {detailed: 'Exports every line shown (cut, sew, cuff line, numbered tabs), true size in mm, no scales or grid.',
-              outline: 'Exports only the cut lines the laser follows (the frill is its outline plus one closed loop per gap between strands), true size in mm, no scales or grid.'};
+const HELP = {detailed: 'Exports every line shown (cut, stitch lines, cuff line, labels), true size in mm, no scales or grid.',
+              outline: 'Exports only the cut lines the laser follows (outlines, fringe gaps, air and pin holes), true size in mm, no scales or grid.'};
 function showView() {
   $('v-detailed').classList.toggle('on', view === 'detailed'); $('v-outline').classList.toggle('on', view === 'outline');
   if (curKey) { $('pic').src = '/out/' + curKey + '/spiral-cone' + (view === 'outline' ? '-outline' : '') + '.png'; $('pic3d').src = '/out/' + curKey + '/spiral-cone-3d.png'; }
