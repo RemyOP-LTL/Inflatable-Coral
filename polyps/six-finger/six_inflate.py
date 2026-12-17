@@ -57,10 +57,13 @@ def mesh(segments):
     return pts, tri, ids
 
 
-def half_width(v, c, F, t):
-    """Half the flat width of a finger face, v mm above its base."""
+def half_width(v, c, F, t, web=0.0):
+    """Half the flat width of a finger face, v mm above its base (with the round pinch at the base when web > 0)."""
     r = t / 2
-    w = np.interp(v, [0, F - r], [c / 2, r])
+    web = max(0.0, min(web, c / 2 - r - 1.0, F / 3)) if web >= 0.5 else 0.0
+    w = np.interp(v, [web, F - r], [c / 2 - web, r])
+    if web:
+        w = np.where(v < web, c / 2 - np.sqrt(np.clip(web ** 2 - (v - web) ** 2, 0, None)), w)
     cap = np.sqrt(np.clip(r * r - (v - (F - r)) ** 2, 0, None))
     return np.maximum(np.where(v > F - r, cap, w), 0.5)
 
@@ -70,7 +73,7 @@ def finger_guess(u, v, k, inner, geo):
     c, F, t, R, H = geo["c"], geo["F"], geo["t"], geo["R"], geo["H"]
     a = math.radians(60 * k + 30)
     e, side = np.array([math.cos(a), math.sin(a), 0]), np.array([-math.sin(a), math.cos(a), 0])
-    hw = half_width(v, c, F, t)
+    hw = half_width(v, c, F, t, geo.get('web', 0.0))
     rr = 2 * hw / math.pi
     psi = np.clip(u / hw, -1, 1) * math.pi / 2
     lean = math.radians(15)
@@ -107,7 +110,7 @@ def build(geo):
         for k, f in enumerate(fingers):
             d = pts - f.M
             u, v = d @ f.right, d @ f.up
-            m = (v > 0) & (np.abs(u) <= half_width(v, c, F, t) + 2) & (v <= F + 1)
+            m = (v > 0) & (np.abs(u) <= half_width(v, c, F, t, geo.get('web', 0.0)) + 2) & (v <= F + 1)
             xyz[m] = finger_guess(u[m], v[m], 3 * h + k, False, geo)
         hem.append(ids[0] + total)
         s = np.linspace(0, 1, nb)
@@ -124,7 +127,7 @@ def build(geo):
     for k, f in enumerate(arms):
         d = pts - f.M
         u, v = d @ f.right, d @ f.up
-        m = (v > 0) & (np.abs(u) <= half_width(v, c, F, t) + 2)
+        m = (v > 0) & (np.abs(u) <= half_width(v, c, F, t, geo.get('web', 0.0)) + 2)
         xyz[m] = finger_guess(-u[m], v[m], k, True, geo)
     arm_ids = [ids[5 - k] + total for k in range(6)]
     X.append(xyz); U.append(pts); Tr.append(tri + total)

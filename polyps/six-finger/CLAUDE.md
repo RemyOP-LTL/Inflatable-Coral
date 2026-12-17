@@ -21,5 +21,8 @@ Body 200 mm tall, 150 / 130 / 150 mm across, neck at 100; finger 100 long, 40 mm
 - Mac app and save window not tried on this tool. Tested as a page on a spare port; exports read back.
 - Very wide finger tips (75 mm at the default size) make neighbouring allowances overlap; the Checks list warns.
 
+## Rounded webbing (2026-12-17, Remy)
+Remy wanted the webbing between fingers to neck down with a rounded shape, to separate the fingers. New setting `WEB_ROUND` (default 14 mm, 0 = old sharp V): each finger's side leaves its base corner along the base line and turns up in a round fillet, so the finger pinches in by that much above its base. Same shape on outer fingers and star arms, so seams still match. At 14 the fingers read as separate; at 24 they separate a lot but the fabric bunches more at the base between fingers (simulation).
+
 ## What the inflation showed (2026-12-16, defaults)
 About 286 mm tall and 168 mm across; fingers splay only a little, the hexagon domes up between them, and the neck creases all round (the hourglass overlap).

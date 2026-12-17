@@ -34,6 +34,7 @@ FIELDS = [
     ("Neck", "MID_DIAMETER", "Diameter", "mm", 30, 400, 1),
     ("Fingers", "FINGER_LENGTH", "Finger length", "mm", 20, 400, 1),
     ("Fingers", "FINGER_TIP_WIDTH", "Flat width near the tip", "mm", 8, 200, 1),
+    ("Fingers", "WEB_ROUND", "Webbing pinch between fingers (0 = sharp)", "mm", 0, 40, 1),
     ("Seam", "SEAM", "Seam allowance", "mm", 6, 25, 1),
     ("Seam", "NOTCH_DEPTH", "Finger notch depth (0 = none)", "mm", 0, 25, 0.5),
     ("Seam", "FABRIC_WIDTH", "Fabric width (fit check)", "mm", 300, 3000, 10),

@@ -33,6 +33,7 @@ MID_DIAMETER = 130.0
 DIAMETER_TOP = 150.0        # the six finger bases share this circle, so each finger is about a third of it across
 FINGER_LENGTH = 100.0       # base of the finger to its tip
 FINGER_TIP_WIDTH = 40.0     # flat width of the finger near the tip (the tip is a half circle of this width)
+WEB_ROUND = 14.0            # webbing between fingers: each finger pinches in by this much at its base with a round fillet (0 = sharp V)
 SEAM = 12.0                 # seam allowance
 NOTCH_DEPTH = 6.0           # V match marks on the finger seams (0 = none)
 TAB_SIZE = 12.0
@@ -43,7 +44,7 @@ LASER_BED_SHORT = 609.6
 LASER_BED_LONG = 914.4
 NEST_GAP = 3.0
 
-NAMES = ["HEIGHT", "DIAMETER_BOTTOM", "MID_HEIGHT", "MID_DIAMETER", "DIAMETER_TOP", "FINGER_LENGTH", "FINGER_TIP_WIDTH",
+NAMES = ["HEIGHT", "DIAMETER_BOTTOM", "MID_HEIGHT", "MID_DIAMETER", "DIAMETER_TOP", "FINGER_LENGTH", "FINGER_TIP_WIDTH", "WEB_ROUND",
          "SEAM", "NOTCH_DEPTH", "TAB_SIZE", "TAB_LENGTH", "TABS_HALF_SEAM", "FABRIC_WIDTH", "LASER_BED_SHORT",
          "LASER_BED_LONG", "NEST_GAP"]
 
@@ -224,13 +225,22 @@ class Piece:
 
 
 # ----------------------------------------------------------------------------- the finger shape
-def finger_edge(c, F, t, n_arc=48):
+def finger_edge(c, F, t, n_arc=48, web=None, n_web=14):
     """The sewn outline of one finger face, from the left base corner over the tip to the right base corner, in its own
-    (across, up) coordinates. Base width c, length F, straight sides to a half-circle tip of width t."""
+    (across, up) coordinates. Base width c, length F, straight sides to a half-circle tip of width t. At each base corner the
+    side leaves along the base line and turns up in a round fillet of radius `web` (the rounded webbing between fingers),
+    so the finger necks in by `web` on each side just above its base."""
+    web = WEB_ROUND if web is None else web
+    web = max(0.0, min(web, c / 2 - t / 2 - 1.0, F / 3))
     r = t / 2
     a = np.linspace(math.pi, 0, n_arc)
     arc = np.column_stack([r * np.cos(a), (F - r) + r * np.sin(a)])
-    return np.vstack([[-c / 2, 0.0], arc, [c / 2, 0.0]])
+    if web < 0.5:
+        return np.vstack([[-c / 2, 0.0], arc, [c / 2, 0.0]])
+    b = np.linspace(-math.pi / 2, 0, n_web)               # fillet centred in the gap beside the finger
+    left = np.column_stack([-c / 2 + web * np.cos(b), web + web * np.sin(b)])
+    right = left[::-1] * np.array([-1, 1])
+    return np.vstack([left, arc, right])
 
 
 class Finger:
@@ -253,7 +263,8 @@ class Finger:
         r = t / 2
         out = []
         for s in (-1, 1):                                        # one on each straight side
-            p0, p1 = np.array([s * c / 2, 0.0]), np.array([s * r, F - r])
+            w = min(WEB_ROUND, c / 2 - r - 1.0, F / 3) if WEB_ROUND >= 0.5 else 0.0
+            p0, p1 = np.array([s * (c / 2 - w), w]), np.array([s * r, F - r])
             d = unit(p1 - p0)
             p = p0 + (p1 - p0) * 0.6
             n = np.array([s * d[1], -s * d[0]])
@@ -340,7 +351,7 @@ def build():
     warn = []
     n_side = int(round(TABS_HALF_SEAM))
     pieces, parts, n_notch = [], [], 0
-    geo = dict(c=c, F=F, t=t, H=H, R=rt, Rb=rb, halves=[], arms=[])
+    geo = dict(c=c, F=F, t=t, H=H, R=rt, Rb=rb, web=WEB_ROUND, halves=[], arms=[])
     for half, first in ((1, 1), (2, 4)):
         corners = [top(k / 3) for k in range(4)]
         fingers = []
