@@ -217,11 +217,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200 if p else 404, json.dumps(p or {"error": "No such snapshot."}), "application/json")
         elif path.startswith("/out/"):
             parts = path.split("/")[2:]
-            ok = len(parts) == 2 and re.fullmatch(r"[0-9a-f]{12}", parts[0]) and re.fullmatch(r"six-finger(-detailed|-outline)?\.(svg|dxf|pdf|txt)|preview-(detailed|outline)\.svg|picture-3d\.png", parts[1])
+            ok = len(parts) == 2 and re.fullmatch(r"[0-9a-f]{12}", parts[0]) and re.fullmatch(r"six-finger(-detailed|-outline)?\.(svg|dxf|pdf|txt)|preview-(detailed|outline)\.svg|picture-3d\.png|mesh\.json", parts[1])
             f = os.path.join(OUT, *parts) if ok else None
             if f and os.path.isfile(f):
                 ext = f.rsplit(".", 1)[-1]
-                ctype = {"png": "image/png", "svg": "image/svg+xml", "dxf": "application/dxf", "pdf": "application/pdf", "txt": "text/plain"}.get(ext, "application/octet-stream")
+                ctype = {"png": "image/png", "svg": "image/svg+xml", "dxf": "application/dxf", "pdf": "application/pdf", "txt": "text/plain", "json": "application/json"}.get(ext, "application/octet-stream")
                 extra = None
                 if ext in ("svg", "dxf", "pdf") and "dl=1" in self.path:      # named: the saved snapshot name + _detailed or _outline + units
                     nm = snap_clean(parse_qs(urlparse(self.path).query).get("name", [""])[0]).replace(" ", "_")
@@ -344,7 +344,9 @@ PAGE = r"""<!doctype html>
       <div class="seg"><button id="v-detailed" class="on" type="button">Detailed</button><button id="v-outline" type="button">Laser cut</button></div>
       <div class="zoombar" id="zoombar"><button id="zout" type="button" class="secondary">&minus;</button><button id="zin" type="button" class="secondary">+</button><button id="zfit" type="button" class="secondary">Fit</button><span class="derived">Scroll to zoom, drag to move, double-click to fit.</span></div>
       <div class="viewer" id="viewer"><img id="pic" alt="" draggable="false"></div>
-      <div id="pic3dbox"><div class="viewer3d"><img id="pic3d" alt=""></div><p class="derived">The finished polyp, inflated: a rough picture, not a simulation.</p></div>
+      <div id="pic3dbox"><h2 style="margin-top:14px">Inflated shape <span class="derived">Drag to turn it.</span></h2>
+        <canvas id="c3d" style="width:100%;height:560px;background:#1c1b1a;border-radius:8px;cursor:grab;touch-action:none;display:block"></canvas>
+        <p class="derived">Simulated from the flat pieces: they are sewn together in the computer and filled with air, with the bottom held on a circle. Lines are seams. It shows the resting shape only, with no weight, wind or string.</p></div>
       <p id="dlhelp" class="derived"></p>
       <p><a id="pdf" href="#">Save PDF</a> &nbsp; <a id="dxf" href="#">Save DXF</a> &nbsp; <a id="svg" href="#">Save SVG</a></p>
       <div id="dlmsg" class="derived"></div>
@@ -443,14 +445,53 @@ async function run() {
   $('text').textContent = r.text;
 }
 
+// ---- the inflated shape: a small turnable 3D view (triangles drawn back to front)
+let mesh = null, meshKey = '', rotZ = 0.3, rotX = 0.3, turning = null;
+async function load3d(key) {
+  if (key === meshKey) return;
+  meshKey = key;
+  const m = await fetch('/out/' + key + '/mesh.json').then(r => r.ok ? r.json() : null).catch(() => null);
+  if (m && key === meshKey) { mesh = m; draw3d(); }
+}
+function draw3d() {
+  const cv = $('c3d'); if (!mesh || !cv.clientWidth) return;
+  const k = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * k; cv.height = H * k;
+  const g = cv.getContext('2d'); g.scale(k, k);
+  const mid = [0, 1, 2].map(i => { let a = 1e9, b = -1e9; for (const p of mesh.v) { a = Math.min(a, p[i]); b = Math.max(b, p[i]); } return (a + b) / 2; });
+  let R = 0; for (const p of mesh.v) R = Math.max(R, Math.hypot(p[0] - mid[0], p[1] - mid[1], p[2] - mid[2]));
+  const sc = 0.47 * Math.min(W, H) / R, cz = Math.cos(rotZ), sz = Math.sin(rotZ), cx = Math.cos(rotX), sx = Math.sin(rotX);
+  const P = mesh.v.map(p => { const x = p[0] - mid[0], y = p[1] - mid[1], z = p[2] - mid[2];
+    const u = x * cz - y * sz, w = x * sz + y * cz;                       // turn about the upright axis
+    return [u, z * cx + w * sx, w * cx - z * sx]; });                     // tip: [right, up, away]
+  const order = mesh.f.map((f, i) => [P[f[0]][2] + P[f[1]][2] + P[f[2]][2], i]).sort((a, b) => b[0] - a[0]);
+  const X = q => W / 2 + q[0] * sc, Y = q => H / 2 - q[1] * sc;
+  for (const [, i] of order) {
+    const f = mesh.f[i], a = P[f[0]], b = P[f[1]], c = P[f[2]];
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], len = Math.hypot(...n) || 1;
+    const l = 0.32 + 0.68 * Math.abs((-0.35 * n[0] + 0.55 * n[1] - 0.76 * n[2]) / len);
+    const col = `rgb(${240 * l | 0},${230 * l | 0},${219 * l | 0})`;
+    g.beginPath(); g.moveTo(X(a), Y(a)); g.lineTo(X(b), Y(b)); g.lineTo(X(c), Y(c)); g.closePath();
+    g.fillStyle = col; g.strokeStyle = col; g.lineWidth = 0.8; g.fill(); g.stroke();
+    const bits = mesh.s[i];
+    if (bits) { const q = [a, b, c]; g.strokeStyle = '#b5533c'; g.lineWidth = 2;
+      for (let e = 0; e < 3; e++) if (bits >> e & 1) { g.beginPath(); g.moveTo(X(q[e]), Y(q[e])); g.lineTo(X(q[(e + 1) % 3]), Y(q[(e + 1) % 3])); g.stroke(); } }
+  }
+}
+$('c3d').addEventListener('pointerdown', e => { turning = [e.clientX, e.clientY]; $('c3d').setPointerCapture(e.pointerId); e.preventDefault(); });
+$('c3d').addEventListener('pointermove', e => { if (!turning) return; rotZ += (e.clientX - turning[0]) * 0.01; rotX = Math.min(Math.max(rotX + (e.clientY - turning[1]) * 0.01, -1.55), 1.55); turning = [e.clientX, e.clientY]; requestAnimationFrame(draw3d); });
+$('c3d').addEventListener('pointerup', () => { turning = null; });
+window.addEventListener('resize', draw3d);
+
 // Downloads: name and save a snapshot of the built pattern first (the name goes into the file name)
 let wantExt = '';
 const HELP = {detailed: 'Exports every line shown (cut, sew, tab labels), true size in mm, no scales or grid.',
               outline: 'Exports only the cut lines the laser follows (one closed outline per piece), true size in mm, no scales or grid.'};
 function showView() {
   $('v-detailed').classList.toggle('on', view === 'detailed'); $('v-outline').classList.toggle('on', view === 'outline');
-  if (curKey) { $('pic').src = '/out/' + curKey + '/preview-' + view + '.svg'; $('pic3d').src = '/out/' + curKey + '/picture-3d.png'; }
-  $('pic3dbox').style.display = view === 'detailed' ? '' : 'none';
+  if (curKey) { $('pic').src = '/out/' + curKey + '/preview-' + view + '.svg'; load3d(curKey); }
+  $('pic3dbox').style.display = view === 'detailed' ? '' : 'none'; draw3d();
   $('zoombar').style.display = view === 'outline' ? '' : 'none';           // zoom only in the Laser cut view
   $('viewer').classList.toggle('nozoom', view === 'detailed');
   if (view !== shownView) { shownView = view; zoomTo(1); }

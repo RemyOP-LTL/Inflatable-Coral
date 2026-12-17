@@ -15,6 +15,7 @@ Run:  python3 six_finger.py --out some-folder
 Change a setting:  SIXFINGER="HEIGHT=250,FINGER_LENGTH=130" python3 six_finger.py ...
 """
 import argparse
+import json
 import math
 import os
 import numpy as np
@@ -339,6 +340,7 @@ def build():
     warn = []
     n_side = int(round(TABS_HALF_SEAM))
     pieces, parts, n_notch = [], [], 0
+    geo = dict(c=c, F=F, t=t, H=H, R=rt, Rb=rb, halves=[], arms=[])
     for half, first in ((1, 1), (2, 4)):
         corners = [top(k / 3) for k in range(4)]
         fingers = []
@@ -350,6 +352,7 @@ def build():
         tops = [q for f in fingers[::-1] for q in f.edge[::-1]]
         sew = np.array(bottom + list(HG.right[1:]) + tops[1:-1] + list(HG.left[::-1][:-1]))
         body_only = Polygon(HG.outline()).buffer(0)
+        geo["halves"].append(dict(bottom=np.array(bottom), right=HG.right, left=HG.left, fingers=fingers))
         side_tabs = []
         for i in range(n_side):
             lam = HG.L * (i + 0.5) / n_side
@@ -371,6 +374,7 @@ def build():
         a = math.radians(60 * k)
         up = np.array([math.cos(a), -math.sin(a)])
         arms.append(Finger(up * apothem, up, c, F, t))
+    geo["arms"] = arms
     sew = []
     for f in arms[::-1]:                                           # each arm runs from its left corner to its right corner
         sew += list(f.edge)
@@ -397,7 +401,7 @@ def build():
     if not fits:
         warn.append(f"The nested pieces need {ew:.0f} x {eh:.0f} mm and will not fit the laser bed in one go.")
     edge = float(np.hypot(*np.diff(arms[0].edge, axis=0).T).sum())
-    info = dict(warnings=warn, c=c, edge=edge, n_notch=n_notch, laser_extent=(ew, eh), fits_bed=fits, pieces=len(pieces),
+    info = dict(geo=geo, warnings=warn, c=c, edge=edge, n_notch=n_notch, laser_extent=(ew, eh), fits_bed=fits, pieces=len(pieces),
                 hg_edge=HG.L, hg_centre=HG.S_centre, hg_overlap=HG.overlap,
                 sizes=[(n, g.bounds[2] - g.bounds[0], g.bounds[3] - g.bounds[1]) for n, g in parts])
     return pieces, info
@@ -414,6 +418,9 @@ def report(info):
           f"  Side seams                      2 of {info['hg_edge']:.0f} mm (middle of a half {info['hg_centre']:.0f} mm; the neck arcs overlap {info['hg_overlap']:.0f} mm, so expect some bunching)"]
     for n, w, h in info["sizes"]:
         L.append(f"  {n.capitalize():<31} cut size {w:.0f} x {h:.0f} mm")
+    if "inflated" in info:
+        z = info["inflated"]
+        L.append(f"  Simulated inflated size         {z['height']:.0f} mm tall, {z['width']:.0f} mm across at the widest (fabric stretch in the simulation {100 * z['stretch']:.1f}%)")
     L += [f"  Match notches                   {info['n_notch']}",
           f"  Laser sheet                     nested pieces need {info['laser_extent'][0]:.0f} x {info['laser_extent'][1]:.0f} mm: " + ("fits" if info["fits_bed"] else "DOES NOT FIT"), ""]
     L += ["Checks:"] + (["  " + w for w in info["warnings"]] or ["  none"])
@@ -636,42 +643,6 @@ def draw_preview(path, pieces, detailed):
         f.write(svg)
 
 
-def draw_picture(path):
-    """A simple picture of the inflated shape (not a simulation): the body profile and six rounded fingers."""
-    fig = plt.figure(figsize=(8, 8), facecolor=BG)
-    ax = fig.add_axes([-0.15, -0.15, 1.3, 1.3], projection="3d", facecolor=BG)
-    R = DIAMETER_TOP / 2
-    th = np.linspace(0, 2 * math.pi, 80)
-    z = np.linspace(0, HEIGHT, 60)
-    r = np.interp(z, [0, MID_HEIGHT, HEIGHT], [DIAMETER_BOTTOM / 2, MID_DIAMETER / 2, R])
-    T, Z = np.meshgrid(th, z)
-    kw = dict(color="#e8e4df", linewidth=0, shade=True)
-    ax.plot_surface(r[:, None] * np.cos(T), r[:, None] * np.sin(T), Z, **kw)
-    T2, Q = np.meshgrid(th, np.linspace(0, 1, 20))                    # the closed top (the hexagon of the star)
-    ax.plot_surface(R * Q * np.cos(T2), R * Q * np.sin(T2), np.full_like(Q, HEIGHT), **kw)
-    r0, r1 = R / 3, FINGER_TIP_WIDTH / math.pi            # inflated radius of a finger at base and tip
-    L = max(FINGER_LENGTH - FINGER_TIP_WIDTH / 2, 1)
-    s = np.concatenate([np.linspace(0, L, 20), L + r1 * np.sin(np.linspace(0, math.pi / 2, 12))])
-    rad = np.concatenate([np.linspace(r0, r1, 20), r1 * np.cos(np.linspace(0, math.pi / 2, 12))])
-    u = np.linspace(0, 2 * math.pi, 40)
-    lean = math.radians(12)
-    for k in range(6):
-        a = math.radians(60 * k + 30)
-        out = np.array([math.cos(a), math.sin(a), 0.0])
-        axis = out * math.sin(lean) + np.array([0, 0, math.cos(lean)])
-        e1 = np.cross(axis, out); e1 /= np.linalg.norm(e1)
-        e2 = np.cross(axis, e1)
-        base = out * (R - r0) + np.array([0, 0, HEIGHT])
-        P = base[:, None, None] + axis[:, None, None] * s[None, :, None] + rad[None, :, None] * (e1[:, None, None] * np.cos(u) + e2[:, None, None] * np.sin(u))
-        ax.plot_surface(P[0], P[1], P[2], **kw)
-    top = HEIGHT + FINGER_LENGTH
-    m = max(top, DIAMETER_TOP, DIAMETER_BOTTOM) / 2
-    ax.set_xlim(-m, m); ax.set_ylim(-m, m); ax.set_zlim(top / 2 - m, top / 2 + m)
-    ax.set_box_aspect((1, 1, 1)); ax.view_init(elev=22, azim=-75); ax.axis("off")
-    fig.savefig(path, dpi=130, facecolor=BG)
-    plt.close(fig)
-
-
 def make(out, name="six-finger"):
     os.makedirs(out, exist_ok=True)
     pieces, info = build()
@@ -680,7 +651,12 @@ def make(out, name="six-finger"):
             fn(os.path.join(out, f"{name}-{view}.{ext}"), pieces, detailed)
     draw_preview(os.path.join(out, "preview-detailed.svg"), pieces, True)
     draw_preview(os.path.join(out, "preview-outline.svg"), pieces, False)
-    draw_picture(os.path.join(out, "picture-3d.png"))
+    import six_inflate
+    X, F, bits, size = six_inflate.inflate(info["geo"])
+    info["inflated"] = size
+    six_inflate.draw(os.path.join(out, "picture-3d.png"), X, F, bits, BG)
+    with open(os.path.join(out, "mesh.json"), "w") as f:
+        json.dump(dict(v=np.round(X, 1).tolist(), f=F.tolist(), s=bits.tolist()), f, separators=(",", ":"))
     text = report(info)
     with open(os.path.join(out, name + ".txt"), "w") as f:
         f.write(text + "\n")
