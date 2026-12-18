@@ -40,8 +40,8 @@ SET = dict(
     TAB_COUNT=0,                # 0 = automatic: about one every TAB_SPACING, never fewer than 3
     TAB_SPACING=3.0 * IN,
     TAB_MARGIN=1.0 * IN,
-    NOTCH_DEPTH=3.0,            # V notches cut into the seam allowance (0 = none, only draw the crotch triangles)
-    NOTCH_SPACING=60.0,         # about this far apart along the finger edges
+    NOTCH_DEPTH=7.5,            # relief notches cut into the seam allowance, so it doesn't bunch in motion (0 = none)
+    NOTCH_SPACING=20.0,         # about this far apart along the finger and top edges
     SCALE=1.0,                  # scale model: every length is multiplied by this
     LASER_BED_SHORT=609.6,
     LASER_BED_LONG=914.4,
@@ -243,71 +243,76 @@ def _point_along(line, d):
     return a[i] + t * (d - (end[i] - L[i])), t
 
 
+NOTCH_KEEP = 1.5 / IN            # uncut fabric always left between a notch and the stitching
+
+
 def notch_points():
-    """Where the notches go: (edge, point on the sewing line, outward direction, how many). Every seam joins a piece to its
-    mirror image along the same edge, so the notches always meet their partners. Outside edge single, inside edge double."""
+    """Where the notches go: (edge, point on the sewing line, outward direction). Evenly spaced along the edges that move
+    (finger and top edges); the cuff sits on the tube, so it only gets the crotch and hem-fold marks. Every seam joins a
+    piece to its mirror image, so they also pair up."""
     o = bend(thumb_outline())
     tip = tip_index(o)
     spacing = SET_NOW["NOTCH_SPACING"] / IN * SCALE
     out = []
 
-    def add(edge, line, d, count, side):
+    def add(edge, line, d):
         p, t = _point_along(line, d)
-        n = np.array([-t[1], t[0]]) * side                 # side +1: left of the direction of travel
-        out.append((edge, p, t, n, count))
+        out.append((edge, p, t, np.array([-t[1], t[0]])))          # outward: left of the direction of travel
 
-    for edge, line, count in (("outer", o[:tip + 1], 1), ("inner", o[tip:], 2)):   # finger edges, evenly spaced
+    def spread(edge, line):
         L = length_of(line)
         k = max(2, int(round(L / spacing)))
         for i in range(1, k):
-            add(edge, line, L * i / k, count, 1)
+            add(edge, line, L * i / k)
+
     left = np.array([(-W0 / 2, -CUFF_HEIGHT - HEM), (-W0 / 2, 0.0)])
     right = np.array([(W0 / 2, 0.0), (W0 / 2, -TRI_DEPTH)])
     mid = np.array([(0.0, 0.0), (0.0, -CUFF_HEIGHT - HEM)])
     hyp = np.array([(W0 / 2, -TRI_DEPTH), (0.0, 0.0)])
-    add("crotch", left, HEM + CUFF_HEIGHT - 1e-6, 1, 1)
-    add("crotch", right, 1e-6, 2, 1)
-    add("hem fold", left, HEM, 1, 1)                        # marks where the hem folds up
-    add("hem fold", mid, CUFF_HEIGHT, 1, 1)
-    add("cuff V", mid, CUFF_HEIGHT / 2, 1, 1)
-    add("triangle outer", right, TRI_DEPTH / 2, 2, 1)
-    add("triangle V", hyp, length_of(hyp) / 2, 1, 1)
+    spread("outer", o[:tip + 1])
+    spread("inner", o[tip:])
+    spread("triangle outer", right)
+    spread("triangle V", hyp)
+    add("crotch", left, HEM + CUFF_HEIGHT - 1e-6)
+    add("crotch", right, 1e-6)
+    add("hem fold", left, HEM)                                     # marks where the hem folds up
+    add("hem fold", mid, CUFF_HEIGHT)
     return out
 
 
 def cut_notches(cut):
-    """Cut the V notches into the cut outline. Returns (outline, how many were cut)."""
-    depth = min(SET_NOW["NOTCH_DEPTH"] / IN * SCALE, SEAM * 0.7)
-    if depth < 0.02:
-        return cut, 0
+    """Cut the V notches into the cut outline. Returns (outline, how many were cut, the usual depth in inches)."""
+    want = min(SET_NOW["NOTCH_DEPTH"] / IN * SCALE, SEAM - NOTCH_KEEP)
+    if want < 0.02:
+        return cut, 0, 0.0
     shape = Polygon(cut)
-    half = depth * math.tan(math.radians(25))
     tabs = tab_pieces() if TUNNEL == 1 else []
     vs = []
-    for _edge, p, t, n, count in notch_points():
-        for i in range(count):
-            q = p + t * (i - (count - 1) / 2) * 3.0 * half          # a double notch is two side by side
-            if any(tab.distance(LineString([q, q + 1e-6 * n])) < half for tab in tabs):
-                continue                                            # no notch in a string tab
-            ray = LineString([q, q + n * (SEAM + TUNNEL_SEAM + 0.5)]).intersection(shape.exterior)
-            if ray.is_empty:
-                continue
-            pts = np.array([g.coords[0] for g in getattr(ray, "geoms", [ray])])
-            s = float(min((pts - q) @ n))                           # distance out to the cut line
-            if s - depth < 0.3 * SEAM:
-                continue
-            e = q + n * s
-            apex, base = e - n * depth, e + n * 0.3 * depth
-            vs.append(Polygon([apex, base + t * half * 1.3, base - t * half * 1.3]))
+    for edge, p, t, n in notch_points():
+        ray = LineString([p, p + n * (SEAM + TUNNEL_SEAM + 0.5)]).intersection(shape.exterior)
+        if ray.is_empty:
+            continue
+        pts = np.array([g.coords[0] for g in getattr(ray, "geoms", [ray])])
+        out_to_cut = float(min((pts - p) @ n))
+        keep = NOTCH_KEEP + (TUNNEL_WIDTH if TUNNEL == 2 and edge in ("inner", "triangle outer") else 0.0)
+        depth = min(want, out_to_cut - keep)                         # never into the stitching or the cord tunnel
+        if depth < 0.04:
+            continue
+        half = depth * math.tan(math.radians(20))
+        if any(tab.distance(LineString([p, p + n * SEAM])) < half * 1.3 for tab in tabs):
+            continue                                                  # no notch in a string tab
+        e = p + n * out_to_cut
+        apex, base = e - n * depth, e + n * 0.3 * depth
+        vs.append(Polygon([apex, base + t * half * 1.3, base - t * half * 1.3]))
     cutout = shape.difference(unary_union(vs))
     if cutout.geom_type != "Polygon":
         raise SystemExit("The notches cut the piece apart. Use a smaller notch depth.")
-    return np.array(cutout.exterior.coords), len(vs)
+    return np.array(cutout.exterior.coords), len(vs), want
 
 
 def make_piece(name, mirrored, cut, slash, label):
     pc = Piece(name, mirrored)
-    outline, n_cut = cut_notches(cut)
+    outline, n_cut, _ = cut_notches(cut)
     pc.add("cut", outline)
     pc.add("cut", slash)
     pc.add("sew", piece_b())
@@ -348,7 +353,7 @@ def build(values=None):
     a = make_piece("A", False, cut, slash, "A")
     b = make_piece("B", True, cut, slash, "B")
     pieces = [a, b]
-    n_notch = cut_notches(cut)[1]
+    _, n_notch, notch_depth = cut_notches(cut)
 
     o = bend(thumb_outline())
     tip = tip_index(o)
@@ -360,7 +365,7 @@ def build(values=None):
                  finger_outer=outer, finger_inner=inner, tri_edge=tri_edge, v_top=top_v, v_cuff=CUFF_HEIGHT)
     info = dict(warnings=warn, circ=CIRC, w0=W0, seams=seams, cut_w=float(np.ptp(cut[:, 0])), cut_h=float(np.ptp(cut[:, 1])),
                 cut_area=Polygon(cut).area, tabs=[float(c) for c in tab_centres()] if TUNNEL == 1 else [],
-                string=length_of(tunnel_path()), pieces=2 * FINGERS, notches=n_notch)
+                string=length_of(tunnel_path()), pieces=2 * FINGERS, notches=n_notch, notch_depth=notch_depth)
     items, lw, lh = export_items(pieces, False)
     ew, eh = lw - 20.0, lh - 20.0
     long_, short = SET_NOW["LASER_BED_LONG"] - 10, SET_NOW["LASER_BED_SHORT"] - 10
@@ -387,8 +392,8 @@ def report(info):
           f"  Finger edges                    outer {mm(s['finger_outer'])}, inner {mm(s['finger_inner'])}",
           f"  Between fingers                 top edge {mm(s['v_top'])}, cuff edge {mm(s['v_cuff'])}",
           f"  String guides                   {guide}",
-          "  Notches                         " + (f"{info['notches']} V cuts per piece, {min(SET_NOW['NOTCH_DEPTH'] * SCALE, SEAM * IN * 0.7):.1f} mm deep. "
-              "Single on outside edges, double on inside edges, single on the V edges" if info["notches"] else "none cut")]
+          "  Notches                         " + (f"{info['notches']} relief cuts per piece, {info['notch_depth'] * IN:.1f} mm deep, leaving "
+              f"{(SEAM - info['notch_depth']) * IN:.1f} mm to the stitching" if info["notches"] else "none cut")]
     if TUNNEL:
         L.append(f"  String path                     {mm(info['string'])} tip to centre of the top")
     if TUNNEL == 1:

@@ -7,7 +7,7 @@ The **original** five-finger polyp (design `polyp-5-taper`) as its own pattern a
 - Cuff 412 mm (16.21 in) round for a 127 mm (5 in) tube with 12.7 mm ease, 76 mm tall plus 25 mm hem. Finger 216 mm on the flat, 82 mm wide at the crotch, pointed, leans out 45 degrees then back up.
 - 9.5 mm (3/8 in) seam allowance. Slash from the bottom of the V up to the crotch dot.
 - Sewing order: see `../fabric-pattern/README.md`, "How to sew it". 10 pieces, 5 long finger seams, 5 seams between fingers, then the hem.
-- **Notches (added 2026-12-17, Remy's request):** V cuts in the seam allowance, `NOTCH_DEPTH` 3 mm (0 = none), about every `NOTCH_SPACING` 60 mm along the fingers, plus crotch, hem fold, and the middle of the three short edges. Single on outside edges, double on inside edges, single on the V edges. Each seam joins a piece to its mirror image, so they always pair up. 18 per piece (16 with tabs; none cut into a tab). The sewing line is unchanged; the cut line now differs from the original only by the notches.
+- **Relief notches (2026-12-17, Remy: about bunching during motion, more than alignment):** deep V cuts in the seam allowance, `NOTCH_DEPTH` 7.5 mm (leaves 2 mm to the stitching; never closer than 1.5 mm, or into the cord tunnel), about every `NOTCH_SPACING` 20 mm along the finger and top edges, plus crotch and hem-fold marks. About 28 per piece (26 with tabs; none cut into a tab). All single. 0 = none. This goes past the old "no deeper than 1/4 in" in `../fabric-pattern/README.md`. The sewing line is unchanged. Not tried on fabric: watch for fraying and seams opening at the notches.
 - String guides (`GUIDE`): 0 none (default, plain `polyp-5-taper`), 1 short tabs (`polyp-5-taper-tabs`, Remy's choice of 2026-11-02), 2 continuous tunnel.
 
 ## Files
@@ -16,7 +16,7 @@ The **original** five-finger polyp (design `polyp-5-taper`) as its own pattern a
 ## Checked (2026-12-17)
 - `python3 check_original.py`: sewing line, cut line, slash and tab stitch lines identical to `make_pattern.py` for all three guide types (0.000000 mm), and the laser DXF (exported with notches off) read back has 10 outlines of the original area. Run it after changing the shape maths. Once Remy asks for a shape change it will, correctly, stop matching.
 - Inflated 3D: 173 mm tall above the tube, 247 mm across the tips, same as `sim_polyp.py`.
-- Laser layout, 24 x 36 in bed: all 10 pieces fit with no guides (874 x 551 mm with notches) or tabs. The continuous tunnel (856 x 640) and 8 fingers do not fit one sheet; Checks says so.
+- Laser layout, 24 x 36 in bed: all 10 pieces fit with no guides (875 x 595 mm), tabs, or the continuous tunnel (which only fits because of the notches). 8 fingers do not fit one sheet; Checks says so.
 - Page tried in a browser. Not tried: the Mac window, `install-app.sh`, and the Mac save window.
 
 ## Not here (still in `../fabric-pattern/`)
