@@ -36,7 +36,7 @@ def main():
     worst = 0.0
     for tunnel, name in ((0, "polyp-5-taper"), (1, "polyp-5-taper-tabs"), (2, "polyp-5-taper-string")):
         o = original(tunnel)
-        F.configure({"GUIDE": tunnel})
+        F.configure({"GUIDE": tunnel, "TAB_SEAMS": 1})          # the original had tabs on the inner seam only
         cut = F.cut_line()
         mine = dict(sew=F.piece_b(), cut=cut, slash=F.v_slash(cut), string=F.tunnel_path(),
                     **{f"stitch{i}": l for i, l in enumerate(F.stitch_lines())})
@@ -52,7 +52,7 @@ def main():
 
     # the exported file, read back
     out = tempfile.mkdtemp()
-    F.make(out, values={"NOTCH_DEPTH": 0})              # the original cuts no notches
+    F.make(out, values={"NOTCH_DEPTH": 0, "GUIDE": 0})              # the original cuts no notches
     o = original(0)
     lines = open(os.path.join(out, "five-finger-outline.dxf")).read().split("\n")
     pairs = list(zip(lines[0::2], lines[1::2]))

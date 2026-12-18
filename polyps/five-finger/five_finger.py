@@ -35,7 +35,8 @@ SET = dict(
     SPLAY=45.0,                 # degrees the fingers lean out
     TURN_LENGTH=1.5 * IN,       # distance above the crotch over which they turn out
     SEAM=0.375 * IN,
-    GUIDE=0,                    # string guides: 0 = none (polyp-5-taper), 1 = tabs, 2 = continuous tunnel
+    GUIDE=1,                    # string guides: 0 = none (polyp-5-taper), 1 = tabs, 2 = continuous tunnel
+    TAB_SEAMS=2,                # tabs on: 1 = inner seam only, 2 = both seams of each finger
     TUNNEL_WIDTH=0.25 * IN,
     TAB_LENGTH=0.375 * IN,
     TAB_COUNT=0,                # 0 = automatic: about one every TAB_SPACING, never fewer than 3
@@ -55,7 +56,7 @@ LENGTHS = ["TUBE_DIAMETER", "EASE", "CUFF_HEIGHT", "FINGER_LENGTH", "TURN_LENGTH
 # these geometry values (inches) are filled in by configure(); the inflation view reads them too
 TUBE_DIAMETER = EASE = CUFF_HEIGHT = FINGER_LENGTH = TURN_LENGTH = SEAM = HEM = 0.0
 TUNNEL_WIDTH = TAB_LENGTH = TAB_SPACING = TAB_MARGIN = 0.0
-SCALE, SPLAY, TAPER_FULLNESS, TUNNEL, TAB_COUNT = 1.0, 45.0, 0.6, 0, 0
+SCALE, SPLAY, TAPER_FULLNESS, TUNNEL, TAB_COUNT, TAB_SEAMS = 1.0, 45.0, 0.6, 0, 0, 2
 FINGERS = THUMBS = 5
 CIRC = W0 = TRI_DEPTH = TUNNEL_SEAM = THUMB_LENGTH = 0.0
 
@@ -79,7 +80,7 @@ def configure(values=None):
     for n in LENGTHS:
         g[n] = v[n] / IN * v["SCALE"]
     g.update(SCALE=v["SCALE"], SPLAY=v["SPLAY"], TAPER_FULLNESS=v["TAPER_FULLNESS"], TUNNEL=int(v["GUIDE"]),
-             TAB_COUNT=int(v["TAB_COUNT"]), FINGERS=int(v["FINGERS"]), THUMBS=int(v["FINGERS"]))
+             TAB_COUNT=int(v["TAB_COUNT"]), TAB_SEAMS=int(v["TAB_SEAMS"]), FINGERS=int(v["FINGERS"]), THUMBS=int(v["FINGERS"]))
     circ = math.pi * TUBE_DIAMETER + EASE
     w0 = circ / FINGERS
     if w0 <= 0.2:
@@ -185,18 +186,36 @@ def length_of(line):
     return float(np.hypot(*np.diff(line, axis=0).T).sum())
 
 
-def tab_centres():
-    """Distances along the string seam from the fingertip."""
+def outer_path():
+    """The finger's outer edge, from the crotch level up to the fingertip (this way round, "outward" is on the left)."""
     o = bend(thumb_outline())
-    lf = length_of(o[tip_index(o):])
-    m = min(TAB_MARGIN, lf / 4)
-    n = TAB_COUNT if TAB_COUNT else max(3, int(round((lf - 2 * m) / TAB_SPACING)) + 1)
-    return np.linspace(m, lf - m, n) if n > 1 else np.array([lf / 2])
+    return o[:tip_index(o) + 1]
+
+
+def _spaced(length):
+    """Tab centres, as distances from the fingertip, along a finger edge of this length."""
+    m = min(TAB_MARGIN, length / 4)
+    n = TAB_COUNT if TAB_COUNT else max(3, int(round((length - 2 * m) / TAB_SPACING)) + 1)
+    return np.linspace(m, length - m, n) if n > 1 else np.array([length / 2])
+
+
+def tab_centres():
+    """Distances along the inner (string) seam from the fingertip."""
+    o = bend(thumb_outline())
+    return _spaced(length_of(o[tip_index(o):]))
+
+
+def outer_tab_centres():
+    return _spaced(length_of(outer_path())) if TAB_SEAMS == 2 else np.array([])
 
 
 def tab_pieces():
-    line = LineString(tunnel_path())
-    return [substring(line, c - TAB_LENGTH / 2, c + TAB_LENGTH / 2) for c in tab_centres()]
+    """The bit of sewing line under each tab: inner seam first, then the outer seam."""
+    inner = LineString(tunnel_path())
+    out = [substring(inner, c - TAB_LENGTH / 2, c + TAB_LENGTH / 2) for c in tab_centres()]
+    outer = LineString(outer_path())
+    out += [substring(outer, outer.length - c - TAB_LENGTH / 2, outer.length - c + TAB_LENGTH / 2) for c in outer_tab_centres()]
+    return out
 
 
 def stitch_lines():
@@ -366,6 +385,7 @@ def build(values=None):
                  finger_outer=outer, finger_inner=inner, tri_edge=tri_edge, v_top=top_v, v_cuff=CUFF_HEIGHT)
     info = dict(warnings=warn, circ=CIRC, w0=W0, seams=seams, cut_w=float(np.ptp(cut[:, 0])), cut_h=float(np.ptp(cut[:, 1])),
                 cut_area=Polygon(cut).area, tabs=[float(c) for c in tab_centres()] if TUNNEL == 1 else [],
+                outer_tabs=[float(c) for c in outer_tab_centres()] if TUNNEL == 1 else [],
                 string=length_of(tunnel_path()), pieces=2 * FINGERS, notches=n_notch, notch_depth=notch_depth)
     sheets = nest_sheets(pieces)
     info["sheets"] = [(w, h) for _, w, h, _ in sheets]
@@ -397,7 +417,9 @@ def report(info):
     if TUNNEL:
         L.append(f"  String path                     {mm(info['string'])} tip to centre of the top")
     if TUNNEL == 1:
-        L.append("  Tab centres from the tip        " + ", ".join(f"{c * IN:.0f}" for c in info["tabs"]) + " mm")
+        L.append("  Inner seam tabs, from the tip   " + ", ".join(f"{c * IN:.0f}" for c in info["tabs"]) + " mm")
+        if info["outer_tabs"]:
+            L.append("  Outer seam tabs, from the tip   " + ", ".join(f"{c * IN:.0f}" for c in info["outer_tabs"]) + " mm")
     if "inflated" in info:
         z = info["inflated"]
         L.append(f"  Simulated inflated size         {z['height']:.0f} mm tall above the tube end, {z['width']:.0f} mm across the tips")
