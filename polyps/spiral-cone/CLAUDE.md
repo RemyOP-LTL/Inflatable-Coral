@@ -35,3 +35,6 @@ Cut and sew a test pair; adjust air holes, lap and fringe length from what it do
 
 ## Settings are remembered (added 2026-12-18, Remy's request)
 The page writes changed settings to `last-settings.json` (not in git) and loads them on opening, so Refresh tool and reopening keep them. Only values that differ from the starting values are stored, so new starting values still apply.
+
+## More than one laser sheet (added 2026-12-18, Remy's request, as in the five-finger app)
+Everything on one sheet when it fits (output unchanged). Otherwise whole pieces are spread over more sheets: files `-outline`, `-outline2`, ..., and saving asks once per sheet. A single piece bigger than the bed cannot be split; Checks says so.

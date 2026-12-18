@@ -22,6 +22,7 @@ Change a setting without editing the file:   CONE="LENGTH=300,TWIST_ON=1" python
 import argparse
 import math
 import os
+import re
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
@@ -56,11 +57,13 @@ AIR_HOLE_OFFSET = 9.0       # ASSUMED. From the under edge's stitch line, onto t
 PIN_HOLE_DIAMETER = 1.5     # alignment holes on the stitch lines (0 = none)
 PIN_SPACING = 40.0          # ASSUMED. One station about every this many mm
 FABRIC_WIDTH = 1473.2       # ASSUMED usable fabric width, 58 in (bought in inches)
+LASER_BED_SHORT = 609.6     # laser bed, short side (24 in)
+LASER_BED_LONG = 914.4      # laser bed, long side (36 in)
 
 NAMES = ["LENGTH", "BASE_DIAMETER", "TIP_DIAMETER", "CUFF_HEIGHT", "CUFF_IN_STRIP", "CUFF_DIAMETER", "TWIST_ON", "TWIST_DEG", "SEAM",
          "UNDERLAP", "LAP_OVER", "FRILL_START", "FRILL_END_FROM_TIP", "FRILL_LENGTH", "FRINGE_WIDTH", "FRILL_WAVE", "FRILL_WAVE_LENGTH",
          "SACRIFICE_STRIP_WIDTH", "SACRIFICE_CONNECTOR_WIDTH", "SACRIFICE_CONNECTOR_LENGTH", "AIR_HOLE_DIAMETER", "AIR_HOLE_SPACING",
-         "AIR_HOLE_OFFSET", "PIN_HOLE_DIAMETER", "PIN_SPACING", "FABRIC_WIDTH"]
+         "AIR_HOLE_OFFSET", "PIN_HOLE_DIAMETER", "PIN_SPACING", "FABRIC_WIDTH", "LASER_BED_SHORT", "LASER_BED_LONG"]
 
 
 def settings():
@@ -378,6 +381,11 @@ def build():
                 tight=(sides[0], sides[1]), n_air=n_air, n_pin=n_pin_st, tip_flat=math.pi * TIP_DIAMETER / 2,
                 d_open=2 * float(c.radius(c.zmin)) if c.built_in else CUFF_DIAMETER, pieces=len(pieces))
     cut = Polygon(loop)
+    sheets = nest_sheets(cut, pieces)
+    info["sheets"] = [_size(group) for group in sheets]
+    info["fits_bed"] = all(_fits(*z) for z in info["sheets"])
+    if not info["fits_bed"]:
+        info["warnings"].append("A piece is too big for the laser bed, so it can't be cut in one go.")
     return c, cut, pieces, info
 
 
@@ -398,6 +406,7 @@ def report(info):
           "  Cuff                          " + (f"part of each half, {CUFF_HEIGHT:g} mm tall, {info['d_open']:.0f} mm across at the open end"
                                               if CUFF_IN_STRIP else f"separate band {CUFF_HEIGHT:g} mm tall, {CUFF_DIAMETER:g} mm at the open end, {BASE_DIAMETER:g} mm at the top"),
           ""]
+    L[-1:-1] = [f"  Laser sheets                    {len(info['sheets'])} ({', '.join(f'{w:.0f} x {h:.0f} mm' for w, h in info['sheets'])}): " + ("fits" if info["fits_bed"] else "DOES NOT FIT")]
     L += ["Checks:"] + (["  " + w for w in info["warnings"]] or ["  none"])
     return "\n".join(L)
 
@@ -425,9 +434,41 @@ def layout(pieces):
 TITLES = {"half": "HALF 1 (cut 2, identical)", "half2": "HALF 2", "cuff": "CUFF BAND (cut 1)"}
 
 
-def export_items(cut, pieces, detailed):
+def _size(group):
+    """Width and height of these pieces' cut lines, laid out together."""
+    place = layout(group)
+    a = np.vstack([a + np.array(place[p.name]) for p in group for k, a, t in p.items if k == "cut"])
+    return float(np.ptp(a[:, 0])), float(np.ptp(a[:, 1]))
+
+
+def _fits(w, h):
+    a, b = LASER_BED_LONG - 10.0, LASER_BED_SHORT - 10.0
+    return (w <= a and h <= b) or (w <= b and h <= a)
+
+
+def nest_sheets(cut, pieces):
+    """Which pieces go on which laser sheet: all on one if they fit, otherwise each onto the first sheet with room. A piece
+    too big for the bed by itself can't be split, so then everything stays on one sheet."""
+    if _fits(*_size(pieces)):
+        return [pieces]
+    sheets = []
+    for p in pieces:
+        if not _fits(*_size([p])):
+            return [pieces]
+        for group in sheets:
+            if _fits(*_size(group + [p])):
+                group.append(p)
+                break
+        else:
+            sheets.append([p])
+    return sheets
+
+
+def export_items(cut, pieces, detailed, sheet=0):
     """Everything an export file draws, at true size in mm, y pointing down, shifted so the drawing starts 10 mm in from the corner.
     detailed=False keeps only the cut lines. Returns (items, width, height); kinds are cut / sew / mark / label / title."""
+    if not detailed:
+        pieces = nest_sheets(cut, pieces)[sheet]            # only what is on this laser sheet
     place = layout(pieces)
     items = []
     for p in pieces:
@@ -446,8 +487,8 @@ def export_items(cut, pieces, detailed):
     return items, float(hi[0] - lo[0]), float(hi[1] - lo[1])
 
 
-def write_svg(path, cut, pieces, detailed):
-    items, w, h = export_items(cut, pieces, detailed)
+def write_svg(path, cut, pieces, detailed, sheet=0):
+    items, w, h = export_items(cut, pieces, detailed, sheet)
     style = {"cut": 'stroke="#d00000" stroke-width="0.5" fill="none"',
              "sew": 'stroke="#1d4ed8" stroke-width="0.4" stroke-dasharray="3 2" fill="none"',
              "mark": 'stroke="#777" stroke-width="0.4" stroke-dasharray="1.2 3" fill="none"'}
@@ -466,10 +507,10 @@ def write_svg(path, cut, pieces, detailed):
         f.write("\n".join(out))
 
 
-def write_pdf(path, cut, pieces, detailed):
+def write_pdf(path, cut, pieces, detailed, sheet=0):
     """True-size PDF: the page is exactly as big as the drawing (1 PDF point = 1/72 inch = 0.3528 mm), no margins
     added by the program, no grid, no scales. Laser version: black 0.001 in lines, nothing else."""
-    items, w, h = export_items(cut, pieces, detailed)
+    items, w, h = export_items(cut, pieces, detailed, sheet)
     fig = plt.figure(figsize=(w / 25.4, h / 25.4))
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, w); ax.set_ylim(h, 0); ax.axis("off")
@@ -488,11 +529,11 @@ def write_pdf(path, cut, pieces, detailed):
     plt.close(fig)
 
 
-def write_dxf(path, cut, pieces, detailed):
+def write_dxf(path, cut, pieces, detailed, sheet=0):
     """Laser/CAD file, true size, units = millimetres. Plain ASCII DXF (R12 style), no extra libraries.
     Layer CUT (one closed outline per piece); detailed adds SEW, MARK, LABELS, TITLES.
     The y axis points up (the SVG/PDF one points down), so it looks the same as on the page."""
-    items, w, h = export_items(cut, pieces, detailed)
+    items, w, h = export_items(cut, pieces, detailed, sheet)
     code = []
 
     def put(c, v):
@@ -541,7 +582,21 @@ def draw_png_outline(path, cut, pieces):
 
 
 def _draw(path, cut, pieces, detailed):
-    items, w, h = export_items(cut, pieces, detailed)
+    beds = []                                               # (left, top, width, height, label) of each laser bed drawn
+    if detailed:
+        items, w, h = export_items(cut, pieces, True)
+    else:
+        items, w, top = [], 0.0, 0.0
+        count = len(nest_sheets(cut, pieces))
+        for k in range(count):
+            part, pw, ph = export_items(cut, pieces, False, k)
+            bw_, bh_ = (LASER_BED_LONG, LASER_BED_SHORT) if (pw - 20) >= (ph - 20) else (LASER_BED_SHORT, LASER_BED_LONG)
+            items += [(kind, a + [0.0, top], t) for kind, a, t in part]
+            label = f"laser bed {LASER_BED_SHORT:g} x {LASER_BED_LONG:g} mm"
+            beds.append((5.0, 5.0 + top, bw_, bh_, f"sheet {k + 1} of {count}, {label}" if count > 1 else label))
+            w = max(w, pw, 10 + bw_)
+            top += max(ph, 10 + bh_) + 20.0
+        h = top - 20.0
     fig = plt.figure(figsize=(12, max(5.0, 12 * h / w + 1.4)))
     ax = fig.add_subplot(111)
     col = {"cut": ("#d00000", "-", 0.8), "sew": ("#1d4ed8", "--", 0.8), "mark": ("#777", ":", 1.0)}
@@ -552,6 +607,9 @@ def _draw(path, cut, pieces, detailed):
             ax.text(a[0][0], a[0][1], t, fontsize=8, color="#444")
         else:
             ax.plot(a[:, 0], a[:, 1], color=col[k][0], ls=col[k][1], lw=col[k][2])
+    for x, y, bw_, bh_, label in beds:
+        ax.plot([x, x + bw_, x + bw_, x, x], [y, y, y + bh_, y + bh_, y], color="#2a8a3a", ls=(0, (6, 4)), lw=1.0)
+        ax.text(x + 5, y + bh_ - 4, label, fontsize=8, color="#2a8a3a", va="bottom")
     ax.set_xlim(0, w); ax.set_ylim(h, 0); ax.set_aspect("equal"); ax.grid(alpha=.2)
     ax.set_xlabel("mm"); ax.set_ylabel("mm")
     sx = ax.secondary_xaxis("top", functions=(lambda v: v / 25.4, lambda v: v * 25.4)); sx.set_xlabel("inches")
@@ -580,9 +638,13 @@ def draw_picture(path, c, info):
 def make(out, name="spiral-cone"):
     os.makedirs(out, exist_ok=True)
     c, cut, pieces, info = build()
-    for view, detailed in (("detailed", True), ("outline", False)):     # the two views the page can show, each exported three ways
-        for ext, fn in (("svg", write_svg), ("pdf", write_pdf), ("dxf", write_dxf)):
-            fn(os.path.join(out, f"{name}-{view}.{ext}"), cut, pieces, detailed)
+    for old in os.listdir(out):                              # extra sheets left from other settings
+        if re.fullmatch(re.escape(name) + r"-outline\d\.(svg|pdf|dxf)", old):
+            os.remove(os.path.join(out, old))
+    for ext, fn in (("svg", write_svg), ("pdf", write_pdf), ("dxf", write_dxf)):
+        fn(os.path.join(out, f"{name}-detailed.{ext}"), cut, pieces, True)
+        for k in range(len(nest_sheets(cut, pieces))):       # sheet 2 is ...-outline2, and so on
+            fn(os.path.join(out, f"{name}-outline{k + 1 if k else ''}.{ext}"), cut, pieces, False, k)
     draw_png_outline(os.path.join(out, name + "-outline.png"), cut, pieces)
     _draw(os.path.join(out, name + ".png"), cut, pieces, True)
     draw_picture(os.path.join(out, name + "-3d.png"), c, info)
