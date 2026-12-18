@@ -1,0 +1,29 @@
+# polyps/five-finger/
+
+The **original** five-finger polyp (design `polyp-5-taper`) as its own pattern app, made the same way as the newer polyp apps. Started 2026-12-17 on branch `polyp-2026-12-17-five-finger-app`, from `main`. Nothing cut or sewn from this tool yet. `../fabric-pattern/` is not changed.
+
+## The design (unchanged from the original)
+- One piece, cut 10: 5 as drawn (A) and 5 mirrored (B). Each is half a finger, its strip of cuff and its slice of the top. About 127 x 336 mm (5.0 x 13.2 in).
+- Cuff 412 mm (16.21 in) round for a 127 mm (5 in) tube with 12.7 mm ease, 76 mm tall plus 25 mm hem. Finger 216 mm on the flat, 82 mm wide at the crotch, pointed, leans out 45 degrees then back up.
+- 9.5 mm (3/8 in) seam allowance. Slash from the bottom of the V up to the crotch dot.
+- Sewing order: see `../fabric-pattern/README.md`, "How to sew it". 10 pieces, 5 long finger seams, 5 seams between fingers, then the hem.
+- String guides (`GUIDE`): 0 none (default, plain `polyp-5-taper`), 1 short tabs (`polyp-5-taper-tabs`, Remy's choice of 2026-11-02), 2 continuous tunnel.
+
+## Files
+`five_finger.py` (shape maths copied from `make_pattern.py`, in inches inside; settings in mm; exports; override with `FIVEFINGER="NAME=value"`), `five_inflate.py` (3D view: the original `sim_polyp.py` writing a mesh for the page, about 10 s), `five_nest.py` (laser nesting, pieces only upright or end for end to keep the grain), `five_tool.py` (page, port 8850), `five_window.py` (Mac window, 8850-8859), `install-app.sh` (one-time: builds Five Finger.app), `check_original.py`.
+
+## Checked (2026-12-17)
+- `python3 check_original.py`: sewing line, cut line, slash and tab stitch lines identical to `make_pattern.py` for all three guide types (0.000000 mm), and the laser DXF read back has 10 outlines of the original area. Run it after changing the shape maths. Once Remy asks for a shape change it will, correctly, stop matching.
+- Inflated 3D: 173 mm tall above the tube, 247 mm across the tips, same as `sim_polyp.py`.
+- Laser layout, 24 x 36 in bed: all 10 pieces fit with no guides (874 x 595 mm, little room to spare) or tabs. The continuous tunnel (856 x 640) and 8 fingers do not fit one sheet; Checks says so.
+- Page tried in a browser. Not tried: the Mac window, `install-app.sh`, and the Mac save window.
+
+## Not here (still in `../fabric-pattern/`)
+String-pull simulation and pull force, the letter-page paper prototype (`FIT_LETTER`; here only `SCALE`), printing tiled over letter pages, the club-tip variant.
+
+## Known about the original
+Remy's prototype did not work as hoped and took a lot of sewing. Ask before redesigning. Options to offer (not applied): the six-finger tool's hourglass body halves, and its rounded webbing curve between fingers.
+
+## Next
+- Remy to choose whether tabs should be the default.
+- Ask what did not work in the prototype before changing the shape.

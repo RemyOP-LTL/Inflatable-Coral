@@ -1,0 +1,542 @@
+"""Flat sewing pattern for the ORIGINAL five-finger polyp (design polyp-5-taper), for the Five Finger app.
+
+The shape maths is taken unchanged from ../fabric-pattern/make_pattern.py (which works in inches); this file adds the
+app's millimetre settings and the Detailed / Laser cut exports. check_original.py compares the two.
+
+What it makes: one piece, half a finger with its bit of cuff and its slice of the top. Cut 5 as drawn and 5 mirrored.
+
+Run:  python3 five_finger.py --out some-folder
+Change a setting:  FIVEFINGER="FINGER_LENGTH=200,GUIDE=1" python3 five_finger.py ...
+"""
+import argparse
+import json
+import math
+import os
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from shapely.geometry import LineString, Polygon
+from shapely.ops import substring, unary_union
+
+IN = 25.4
+
+# ----------------------------------------------------------------------------- settings (millimetres, degrees)
+# The defaults are the original polyp-5-taper, which was designed in inches.
+SET = dict(
+    TUBE_DIAMETER=5.0 * IN,     # the tube the cuff slides over
+    EASE=0.5 * IN,              # extra room round the tube, added to the circumference
+    CUFF_HEIGHT=3.0 * IN,
+    HEM=1.0 * IN,               # extra at the bottom of the cuff, folded up
+    FINGERS=5,
+    FINGER_LENGTH=8.5 * IN,     # crotch to tip, on the flat piece
+    TAPER_FULLNESS=0.6,         # 0 = straight cone sides, higher = fuller before the point
+    SPLAY=45.0,                 # degrees the fingers lean out
+    TURN_LENGTH=1.5 * IN,       # distance above the crotch over which they turn out
+    SEAM=0.375 * IN,
+    GUIDE=0,                    # string guides: 0 = none (polyp-5-taper), 1 = tabs, 2 = continuous tunnel
+    TUNNEL_WIDTH=0.25 * IN,
+    TAB_LENGTH=0.375 * IN,
+    TAB_COUNT=0,                # 0 = automatic: about one every TAB_SPACING, never fewer than 3
+    TAB_SPACING=3.0 * IN,
+    TAB_MARGIN=1.0 * IN,
+    NOTCH_DEPTH=0.0,            # cut V notches at the two crotch match points (0 = only draw the triangles)
+    SCALE=1.0,                  # scale model: every length is multiplied by this
+    LASER_BED_SHORT=609.6,
+    LASER_BED_LONG=914.4,
+    NEST_GAP=3.0,
+)
+NAMES = list(SET)
+LENGTHS = ["TUBE_DIAMETER", "EASE", "CUFF_HEIGHT", "FINGER_LENGTH", "TURN_LENGTH", "SEAM", "HEM", "TUNNEL_WIDTH",
+           "TAB_LENGTH", "TAB_SPACING", "TAB_MARGIN"]
+
+# these geometry values (inches) are filled in by configure(); the inflation view reads them too
+TUBE_DIAMETER = EASE = CUFF_HEIGHT = FINGER_LENGTH = TURN_LENGTH = SEAM = HEM = 0.0
+TUNNEL_WIDTH = TAB_LENGTH = TAB_SPACING = TAB_MARGIN = 0.0
+SCALE, SPLAY, TAPER_FULLNESS, TUNNEL, TAB_COUNT = 1.0, 45.0, 0.6, 0, 0
+FINGERS = THUMBS = 5
+CIRC = W0 = TRI_DEPTH = TUNNEL_SEAM = THUMB_LENGTH = 0.0
+
+
+def configure(values=None):
+    """Turn the millimetre settings (SET, plus any given here) into the inch values the shape maths uses."""
+    v = dict(SET)
+    for k, x in (values or {}).items():
+        if k not in SET:
+            raise SystemExit(f"Unknown setting {k}. Known: {', '.join(NAMES)}")
+        v[k] = float(x)
+    if not 3 <= v["FINGERS"] <= 8:
+        raise SystemExit("Fingers must be between 3 and 8.")
+    if v["SCALE"] <= 0:
+        raise SystemExit("Scale must be more than 0.")
+    if min(v["CUFF_HEIGHT"], v["SEAM"], v["TUNNEL_WIDTH"], v["TAB_LENGTH"], v["TAB_SPACING"], v["TURN_LENGTH"]) <= 0:
+        raise SystemExit("Cuff height, turn length, seam allowance and the tab sizes must be more than 0.")
+    if v["TUBE_DIAMETER"] < 20 or v["FINGER_LENGTH"] <= v["TURN_LENGTH"]:
+        raise SystemExit("The tube must be at least 20 mm, and the finger longer than the turn length.")
+    g = globals()
+    for n in LENGTHS:
+        g[n] = v[n] / IN * v["SCALE"]
+    g.update(SCALE=v["SCALE"], SPLAY=v["SPLAY"], TAPER_FULLNESS=v["TAPER_FULLNESS"], TUNNEL=int(v["GUIDE"]),
+             TAB_COUNT=int(v["TAB_COUNT"]), FINGERS=int(v["FINGERS"]), THUMBS=int(v["FINGERS"]))
+    circ = math.pi * TUBE_DIAMETER + EASE
+    w0 = circ / FINGERS
+    if w0 <= 0.2:
+        raise SystemExit("The cuff is too small for that much negative ease.")
+    g.update(CIRC=circ, W0=w0, TRI_DEPTH=(w0 / 2) / math.tan(math.pi / FINGERS), TUNNEL_SEAM=TUNNEL_WIDTH + SEAM,
+             THUMB_LENGTH=FINGER_LENGTH)
+    return v
+
+
+def apply_overrides(text):
+    out = {}
+    for part in filter(None, (text or "").split(",")):
+        k, x = part.split("=")
+        out[k.strip().upper()] = float(x)
+    return out
+
+
+# ----------------------------------------------------------------------------- shape maths (inches), as in make_pattern.py
+def finger_half_width(s):
+    """Half the flat width of the finger at distance s above the crotch."""
+    u = np.clip(np.asarray(s, float) / FINGER_LENGTH, 0, 1)
+    return W0 / 2 * (1 - u) * (1 + TAPER_FULLNESS * u)
+
+
+def thumb_outline(n=240):
+    """Sewing line of the finger: left base corner, up, over the tip, down to the right base corner."""
+    u = np.linspace(0, 1, n)
+    s = FINGER_LENGTH * (1 - (1 - u) ** 1.6)          # closer points near the tip
+    h = finger_half_width(s)
+    left = np.column_stack([-h, s])
+    right = np.column_stack([h[::-1], s[::-1]])
+    return np.vstack([left, right[1:]])
+
+
+def _bend_angle(s):
+    """3D lean of the finger centre line away from vertical (radians), at distance s."""
+    s = np.asarray(s, float)
+    th = math.radians(SPLAY)
+    up = th * np.sin(np.pi / 2 * np.clip(s / TURN_LENGTH, 0, 1)) ** 2
+    back = th * np.cos(np.pi / 2 * np.clip((s - TURN_LENGTH) / (FINGER_LENGTH - TURN_LENGTH), 0, 1)) ** 2
+    return np.where(s < TURN_LENGTH, up, back)
+
+
+def bend(pts):
+    """Curve the finger part of the piece (y > 0). A half-tube bent by angle a needs the flat piece bent by 2a/pi."""
+    if SPLAY == 0:
+        return pts
+    grid = np.linspace(0, FINGER_LENGTH, 2001)
+    phi = 2 / math.pi * _bend_angle(grid)
+    ds = np.diff(grid)
+    tx, ty = -np.sin(phi), np.cos(phi)
+    cx = np.concatenate([[0], np.cumsum((tx[1:] + tx[:-1]) / 2 * ds)])
+    cy = np.concatenate([[0], np.cumsum((ty[1:] + ty[:-1]) / 2 * ds)])
+    x, y = pts[:, 0], pts[:, 1]
+    yy = np.clip(y, 0, FINGER_LENGTH)
+    p = np.interp(yy, grid, phi)
+    bx = np.interp(yy, grid, cx) + x * np.cos(p)
+    by = np.interp(yy, grid, cy) + x * np.sin(p)
+    return np.where((y > 0)[:, None], np.column_stack([bx, by]), pts)
+
+
+def close(*parts):
+    p = np.vstack(parts)
+    return np.vstack([p, p[:1]])
+
+
+def piece_b(extra=0.0):
+    """The sewing line. Left of the middle: a strip of cuff. Right: half a triangle reaching the centre of the top."""
+    return close(bend(thumb_outline()),
+                 [(W0 / 2, -TRI_DEPTH), (0, 0), (0, -CUFF_HEIGHT - extra), (-W0 / 2, -CUFF_HEIGHT - extra)])
+
+
+def v_slash(cut):
+    """The seam allowances fill the narrow V, so the cut line stops short of the crotch. The slash line from the bottom
+    of the cut V up to the crotch dot."""
+    inside = cut[(cut[:, 0] > 0.05 * SCALE) & (cut[:, 0] < W0 / 2 - 0.05 * SCALE) &
+                 (cut[:, 1] < -0.2 * SCALE) & (cut[:, 1] > -CUFF_HEIGHT)]
+    if not len(inside):
+        raise SystemExit("These sizes leave no room for the slash at the crotch. Use a smaller seam allowance or a longer cuff.")
+    tip = inside[np.argmax(inside[:, 1])]
+    return np.array([tip, (0, 0)])
+
+
+def tip_index(outline):
+    return (len(outline) + 1) // 2 - 1              # the outline goes left edge, tip, right edge
+
+
+def tunnel_path():
+    """The string seam: from the fingertip down the inner edge, then down the triangle's straight edge to the centre."""
+    o = bend(thumb_outline())
+    return np.vstack([o[tip_index(o):], [(W0 / 2, -TRI_DEPTH)]])
+
+
+def _tunnel_allowance_path(lead=0.4):
+    o = bend(thumb_outline())
+    tip = tip_index(o)
+    back = np.cumsum(np.hypot(*np.diff(o[:tip + 1], axis=0).T)[::-1])
+    i = tip - int(np.searchsorted(back, lead)) - 1
+    return np.vstack([o[i:tip], tunnel_path()])
+
+
+def length_of(line):
+    return float(np.hypot(*np.diff(line, axis=0).T).sum())
+
+
+def tab_centres():
+    """Distances along the string seam from the fingertip."""
+    o = bend(thumb_outline())
+    lf = length_of(o[tip_index(o):])
+    m = min(TAB_MARGIN, lf / 4)
+    n = TAB_COUNT if TAB_COUNT else max(3, int(round((lf - 2 * m) / TAB_SPACING)) + 1)
+    return np.linspace(m, lf - m, n) if n > 1 else np.array([lf / 2])
+
+
+def tab_pieces():
+    line = LineString(tunnel_path())
+    return [substring(line, c - TAB_LENGTH / 2, c + TAB_LENGTH / 2) for c in tab_centres()]
+
+
+def stitch_lines():
+    """Second stitch lines: one per tab, or one long one, or none."""
+    if TUNNEL == 1:
+        return [np.array(t.offset_curve(TUNNEL_WIDTH, join_style=2, mitre_limit=3.0).coords) for t in tab_pieces()]
+    if TUNNEL == 2:
+        return [np.array(LineString(tunnel_path()).offset_curve(TUNNEL_WIDTH, join_style=2, mitre_limit=3.0).coords)]
+    return []
+
+
+def cut_line():
+    base = piece_b(HEM - SEAM)
+    cut = Polygon(base).buffer(SEAM, join_style=2, mitre_limit=3.0)
+    if TUNNEL == 2:
+        wide = LineString(_tunnel_allowance_path()).buffer(TUNNEL_SEAM, cap_style=2, join_style=3, single_sided=True)
+        cut = cut.union(wide.buffer(0))
+    elif TUNNEL == 1:
+        for t in tab_pieces():
+            cut = cut.union(t.buffer(TUNNEL_SEAM, cap_style=2, join_style=2, mitre_limit=3.0, single_sided=True).buffer(0))
+    if cut.geom_type != "Polygon":
+        raise SystemExit("The cut outline falls apart with these sizes.")
+    return np.array(cut.exterior.coords)
+
+
+# ----------------------------------------------------------------------------- pieces (millimetres, y pointing down)
+class Piece:
+    def __init__(self, name, mirrored=False):
+        self.name, self.mirrored, self.items = name, mirrored, []
+
+    def add(self, kind, pts, text=None):
+        a = np.atleast_2d(np.asarray(pts, float)) * [-IN if self.mirrored else IN, -IN]
+        self.items.append((kind, a, text))
+
+
+def make_piece(name, mirrored, cut, slash, label):
+    pc = Piece(name, mirrored)
+    outline = cut
+    depth = min(SET_NOW["NOTCH_DEPTH"] / IN * SCALE, SEAM * 0.7)
+    notches = [(-W0 / 2 - SEAM, 0.0, 1.0), (W0 / 2 + SEAM, 0.0, -1.0)]          # (x, y, direction into the piece)
+    if depth > 0.02:
+        shape = Polygon(cut)
+        half = depth * math.tan(math.radians(25))
+        vs = [Polygon([(x + d * depth, y), (x - d * 0.1, y + half * (depth + 0.1) / depth),
+                       (x - d * 0.1, y - half * (depth + 0.1) / depth)]) for x, y, d in notches]
+        outline = np.array(shape.difference(unary_union(vs)).exterior.coords)
+    pc.add("cut", outline)
+    pc.add("cut", slash)
+    pc.add("sew", piece_b())
+    for line in stitch_lines():
+        pc.add("stitch", line)
+    pc.add("label", [(-W0 / 4, -CUFF_HEIGHT / 2)], label)
+    if TUNNEL:
+        ends = tunnel_path()[[0, -1]]
+        for p in ends:
+            a = np.linspace(0, 2 * math.pi, 25)
+            pc.add("mark", p + 0.06 * SCALE * np.column_stack([np.cos(a), np.sin(a)]))
+    a = np.linspace(0, 2 * math.pi, 25)                                          # the crotch dot
+    pc.add("mark", 0.05 * SCALE * np.column_stack([np.cos(a), np.sin(a)]))
+    for x, y, d in notches:                                                      # match triangles on the cut line
+        s = 0.14 * SCALE
+        pc.add("mark", [(x, y - s), (x + d * s * 1.5, y), (x, y + s), (x, y - s)])
+    gx, y0, y1, h = -0.7 * W0 / 3.24, -0.85 * CUFF_HEIGHT, -0.1 * CUFF_HEIGHT, 0.12 * SCALE     # grain arrow up the cuff
+    for pts in ([(gx, y0), (gx, y1)], [(gx - h / 2, y0 + h), (gx, y0), (gx + h / 2, y0 + h)],
+                [(gx - h / 2, y1 - h), (gx, y1), (gx + h / 2, y1 - h)]):
+        pc.add("mark", pts)
+    pc.add("label", [(gx, y1 + 0.2 * SCALE)], "grain")
+    return pc
+
+
+SET_NOW = dict(SET)
+
+
+def build(values=None):
+    global SET_NOW
+    SET_NOW = configure(values)
+    cut = cut_line()
+    slash = v_slash(cut)
+    sew = piece_b()
+    warn = []
+    if not LineString(bend(thumb_outline())).is_simple:
+        warn.append("The turn is too sharp for this finger width: the flat outline folds over itself. Use less lean or a longer turn.")
+    a = make_piece("A", False, cut, slash, "A")
+    b = make_piece("B", True, cut, slash, "B")
+    pieces = [a, b]
+
+    o = bend(thumb_outline())
+    tip = tip_index(o)
+    outer = length_of(o[:tip + 1])
+    inner = length_of(o[tip:])
+    tri_edge = float(np.hypot(*(np.array([W0 / 2, -TRI_DEPTH]) - o[-1])))
+    top_v = math.hypot(W0 / 2, TRI_DEPTH)
+    seams = dict(outer=CUFF_HEIGHT + float(np.hypot(*(o[0] - [-W0 / 2, 0.0]))) + outer, inner=inner + tri_edge,
+                 finger_outer=outer, finger_inner=inner, tri_edge=tri_edge, v_top=top_v, v_cuff=CUFF_HEIGHT)
+    info = dict(warnings=warn, circ=CIRC, w0=W0, seams=seams, cut_w=float(np.ptp(cut[:, 0])), cut_h=float(np.ptp(cut[:, 1])),
+                cut_area=Polygon(cut).area, tabs=[float(c) for c in tab_centres()] if TUNNEL == 1 else [],
+                string=length_of(tunnel_path()), pieces=2 * FINGERS)
+    items, lw, lh = export_items(pieces, False)
+    ew, eh = lw - 20.0, lh - 20.0
+    long_, short = SET_NOW["LASER_BED_LONG"] - 10, SET_NOW["LASER_BED_SHORT"] - 10
+    info["laser_extent"] = (ew, eh)
+    info["fits_bed"] = (ew <= long_ and eh <= short) or (ew <= short and eh <= long_)
+    if not info["fits_bed"]:
+        warn.append(f"The {2 * FINGERS} nested pieces need {ew:.0f} x {eh:.0f} mm and will not fit the laser bed in one go.")
+    return pieces, info
+
+
+def report(info):
+    s = info["seams"]
+    mm = lambda inch: f"{inch * IN:.0f} mm ({inch:.2f} in)"
+    guide = {0: "none", 1: "tabs", 2: "continuous tunnel"}[TUNNEL]
+    L = ["FIVE-FINGER POLYP: flat pattern numbers", "", "Settings:"]
+    L += [f"  {k:<20} {SET_NOW[k]:g}" for k in NAMES]
+    L += ["", "Results:",
+          f"  Pieces                          one shape, cut {info['pieces']}: {FINGERS} as drawn (A) and {FINGERS} mirrored (B)",
+          f"  Cut piece size                  {info['cut_w'] * IN:.0f} x {info['cut_h'] * IN:.0f} mm ({info['cut_w']:.2f} x {info['cut_h']:.2f} in)",
+          f"  Cuff                            {mm(info['circ'])} round, {info['circ'] / math.pi * IN:.0f} mm across, {mm(CUFF_HEIGHT)} tall + {mm(HEM)} hem",
+          f"  Finger                          {mm(FINGER_LENGTH)} long, {mm(info['w0'])} wide at the crotch (flat)",
+          f"  Outside seam (A to B)           {mm(s['outer'])}: cuff edge and outer finger edge up to the tip",
+          f"  Inside seam (A to B)            {mm(s['inner'])}: tip down the inner edge to the centre of the top",
+          f"  Finger edges                    outer {mm(s['finger_outer'])}, inner {mm(s['finger_inner'])}",
+          f"  Between fingers                 top edge {mm(s['v_top'])}, cuff edge {mm(s['v_cuff'])}",
+          f"  String guides                   {guide}"]
+    if TUNNEL:
+        L.append(f"  String path                     {mm(info['string'])} tip to centre of the top")
+    if TUNNEL == 1:
+        L.append("  Tab centres from the tip        " + ", ".join(f"{c * IN:.0f}" for c in info["tabs"]) + " mm")
+    if "inflated" in info:
+        z = info["inflated"]
+        L.append(f"  Simulated inflated size         {z['height']:.0f} mm tall above the tube end, {z['width']:.0f} mm across the tips")
+    L += [f"  Laser sheet                     nested pieces need {info['laser_extent'][0]:.0f} x {info['laser_extent'][1]:.0f} mm: "
+          + ("fits" if info["fits_bed"] else "DOES NOT FIT"), ""]
+    L += ["Checks:"] + (["  " + w for w in info["warnings"]] or ["  none"])
+    return "\n".join(L)
+
+
+# ----------------------------------------------------------------------------- layout and drawing
+TITLES = {"A": "PIECE A (cut {n}), as drawn", "B": "PIECE B (cut {n}), mirror image of A"}
+
+
+def nest_transforms(pieces):
+    """One polyp's worth of pieces (each shape FINGERS times), packed close for the laser (see five_nest.py)."""
+    import five_nest
+    cached = getattr(pieces[0], "_nest", None)
+    if cached:
+        return cached
+    shapes = {f"{p.name}{i}": p.items[0][1] for p in pieces for i in range(FINGERS)}
+    long_, short = SET_NOW["LASER_BED_LONG"] - 10.0, SET_NOW["LASER_BED_SHORT"] - 10.0
+    for res in (1.5, 1.0, 2.0, 3.0):                 # the packing is trial and error: try a few grids until one fits the bed
+        five_nest.RES = res
+        tr = five_nest.nest(shapes, SET_NOW["NEST_GAP"], (long_, short))
+        pts = np.vstack([five_nest.apply(shapes[n], tr[n]) for n in shapes])
+        w, h = np.ptp(pts[:, 0]), np.ptp(pts[:, 1])
+        if (w <= long_ and h <= short) or (w <= short and h <= long_):
+            break
+    polys = [Polygon(five_nest.apply(shapes[n], tr[n])).buffer(0) for n in shapes]
+    for i in range(len(polys)):
+        for j in range(i + 1, len(polys)):
+            if polys[i].intersection(polys[j]).area > 0.5:
+                raise SystemExit("The laser layout came out with overlapping pieces. Try a larger space between pieces.")
+    pieces[0]._nest = tr
+    return tr
+
+
+def export_items(pieces, detailed):
+    """Everything an export file draws, true size in mm, y down, 10 mm margin. detailed=False keeps only the cut lines
+    (outline and crotch slash) of every piece to be cut, nested. Returns (items, width, height)."""
+    items = []
+    if detailed:
+        x = 0.0
+        for p in pieces:
+            allp = np.vstack([a for k, a, t in p.items])
+            lo, hi = allp.min(axis=0), allp.max(axis=0)
+            shift = np.array([x - lo[0], -lo[1]])
+            items += [(k, a + shift, t) for k, a, t in p.items]
+            items.append(("title", np.array([[x, -12.0]]), TITLES[p.name].format(n=FINGERS)))
+            x += max(hi[0] - lo[0], 120.0) + 30.0
+    else:
+        import five_nest
+        tr = nest_transforms(pieces)
+        for p in pieces:
+            for i in range(FINGERS):
+                items += [(k, five_nest.apply(a, tr[f"{p.name}{i}"]), t) for k, a, t in p.items if k == "cut"]
+    allp = np.vstack([a for k, a, t in items])
+    lo = allp.min(axis=0) - 10.0
+    hi = allp.max(axis=0) + 10.0
+    items = [(k, a - lo, t) for k, a, t in items]
+    return items, float(hi[0] - lo[0]), float(hi[1] - lo[1])
+
+
+def write_svg(path, pieces, detailed):
+    items, w, h = export_items(pieces, detailed)
+    style = {"cut": 'stroke="#d00000" stroke-width="0.5" fill="none"',
+             "sew": 'stroke="#1d4ed8" stroke-width="0.4" stroke-dasharray="3 2" fill="none"',
+             "stitch": 'stroke="#0a8a4a" stroke-width="0.4" stroke-dasharray="3 2" fill="none"',
+             "mark": 'stroke="#555" stroke-width="0.35" fill="none"'}
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.2f}mm" height="{h:.2f}mm" viewBox="0 0 {w:.3f} {h:.3f}">',
+           "<!-- Units are millimetres, true size. " + ("Red = cut, blue dashed = sew, green dashed = string tab stitching. -->"
+                                                       if detailed else "Only the cut lines. -->")]
+    for k, a, t in items:
+        if k == "label":
+            out.append(f'<text x="{a[0][0]:.2f}" y="{a[0][1] + 1.8:.2f}" font-size="5" text-anchor="middle" font-family="sans-serif" fill="#555">{t}</text>')
+        elif k == "title":
+            out.append(f'<text x="{a[0][0]:.2f}" y="{a[0][1]:.2f}" font-size="6" font-family="sans-serif" fill="#555">{t}</text>')
+        else:
+            out.append(f'<polyline points="{" ".join(f"{x:.3f},{y:.3f}" for x, y in a)}" {style[k]}/>')
+    out.append("</svg>")
+    with open(path, "w") as f:
+        f.write("\n".join(out))
+
+
+def write_pdf(path, pieces, detailed):
+    """True-size PDF: the page is exactly as big as the drawing. Laser version: black 0.001 in lines, nothing else."""
+    items, w, h = export_items(pieces, detailed)
+    fig = plt.figure(figsize=(w / 25.4, h / 25.4))
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, w); ax.set_ylim(h, 0); ax.axis("off")
+    fig.patch.set_visible(False)
+    sty = {"cut": ("#d00000", "-", 0.5) if detailed else ("#000000", "-", 0.001 * 72), "sew": ("#1d4ed8", (0, (4, 3)), 0.4),
+           "stitch": ("#0a8a4a", (0, (4, 3)), 0.5), "mark": ("#555555", "-", 0.35)}
+    for k, a, t in items:
+        if k == "label":
+            ax.text(a[0][0], a[0][1], t, fontsize=5, ha="center", va="center", color="#555555")
+        elif k == "title":
+            ax.text(a[0][0], a[0][1], t, fontsize=6, ha="left", va="baseline", color="#555555")
+        else:
+            c_, ls, lw = sty[k]
+            ax.plot(a[:, 0], a[:, 1], color=c_, ls=ls, lw=lw, solid_capstyle="butt")
+    fig.savefig(path, format="pdf")
+    plt.close(fig)
+
+
+def write_dxf(path, pieces, detailed):
+    """Plain ASCII DXF (R12), millimetres, y up. Layer CUT (closed outlines) and SLITS (the crotch slashes); detailed adds
+    SEW, STITCH, MARK, LABELS, TITLES."""
+    items, w, h = export_items(pieces, detailed)
+    code = []
+
+    def put(c, v):
+        code.append(f"{c}\n{v}")
+
+    put(0, "SECTION"); put(2, "HEADER")
+    put(9, "$ACADVER"); put(1, "AC1009")
+    put(9, "$INSUNITS"); put(70, 4)
+    put(9, "$MEASUREMENT"); put(70, 1)
+    put(9, "$EXTMIN"); put(10, "0.0"); put(20, f"{-h:.4f}"); put(30, 0)
+    put(9, "$EXTMAX"); put(10, f"{w:.4f}"); put(20, "0.0"); put(30, 0)
+    put(0, "ENDSEC")
+    layers = {"CUT": 1, "SLITS": 1, "SEW": 5, "STITCH": 3, "MARK": 8, "LABELS": 8, "TITLES": 8}
+    put(0, "SECTION"); put(2, "TABLES"); put(0, "TABLE"); put(2, "LAYER"); put(70, len(layers))
+    for nm, col in layers.items():
+        put(0, "LAYER"); put(2, nm); put(70, 0); put(62, col); put(6, "CONTINUOUS")
+    put(0, "ENDTAB"); put(0, "ENDSEC")
+    put(0, "SECTION"); put(2, "ENTITIES")
+    for k, a, t in items:
+        if k in ("label", "title"):
+            layer = "LABELS" if k == "label" else "TITLES"
+            put(0, "TEXT"); put(8, layer); put(10, f"{a[0][0]:.4f}"); put(20, f"{-a[0][1]:.4f}"); put(30, 0)
+            put(40, 5 if k == "label" else 6); put(1, t)
+            continue
+        closed = len(a) > 3 and bool(np.allclose(a[0], a[-1]))
+        layer = ("CUT" if closed else "SLITS") if k == "cut" else k.upper()
+        put(0, "POLYLINE"); put(8, layer); put(66, 1); put(70, 1 if closed else 0)
+        for x, y in (a[:-1] if closed else a):
+            put(0, "VERTEX"); put(8, layer); put(10, f"{x:.4f}"); put(20, f"{-y:.4f}"); put(30, 0)
+        put(0, "SEQEND"); put(8, layer)
+    put(0, "ENDSEC"); put(0, "EOF")
+    with open(path, "w") as f:
+        f.write("\n".join(code) + "\n")
+
+
+BG = "#1c1b1a"
+
+
+def draw_preview(path, pieces, detailed):
+    """The preview for the app, a dark-background SVG with constant line width when zoomed."""
+    import re
+    matplotlib.rcParams["svg.fonttype"] = "none"
+    items, w, h = export_items(pieces, detailed)
+    wide = 10 if detailed else 14
+    fig = plt.figure(figsize=(wide, max(4.0, wide * h / w + 1.0)), facecolor=BG)
+    ax = fig.add_subplot(111, facecolor=BG)
+    col = {"cut": ("#ff6a5c", "-", 1.2), "sew": ("#6aa7e8", "--", 1.0), "stitch": ("#8fd18f", "--", 1.2), "mark": ("#bbbbbb", "-", 0.8)}
+    for k, a, t in items:
+        if k == "label":
+            ax.text(a[0][0], a[0][1], t, fontsize=8, ha="center", va="center", color="#d0d0d0")
+        elif k == "title":
+            ax.text(a[0][0], a[0][1], t, fontsize=8, color="#d0d0d0")
+        else:
+            ax.plot(a[:, 0], a[:, 1], color=col[k][0], ls=col[k][1], lw=col[k][2])
+    xmax, ymax = w, h
+    if not detailed:                                        # the laser bed (dashed), turned the way the layout is longer
+        bw_, bh_ = SET_NOW["LASER_BED_LONG"], SET_NOW["LASER_BED_SHORT"]
+        if (w - 20) < (h - 20):
+            bw_, bh_ = bh_, bw_
+        ax.plot([5, 5 + bw_, 5 + bw_, 5, 5], [5, 5, 5 + bh_, 5 + bh_, 5], color="#8fd18f", ls=(0, (6, 4)), lw=1.0)
+        ax.text(10, 5 + bh_ - 4, f"laser bed {SET_NOW['LASER_BED_SHORT']:g} x {SET_NOW['LASER_BED_LONG']:g} mm",
+                fontsize=8, color="#8fd18f", va="bottom")
+        xmax, ymax = max(w, 10 + bw_), max(h, 10 + bh_)
+    ax.set_xlim(0, xmax); ax.set_ylim(ymax, 0)
+    ax.set_aspect("equal")
+    ax.grid(alpha=.12, color="#ffffff")
+    ax.set_xlabel("mm", color="#bbbbbb"); ax.set_ylabel("mm", color="#bbbbbb")
+    sx = ax.secondary_xaxis("top", functions=(lambda v: v / 25.4, lambda v: v * 25.4)); sx.set_xlabel("inches", color="#bbbbbb")
+    sy = ax.secondary_yaxis("right", functions=(lambda v: v / 25.4, lambda v: v * 25.4)); sy.set_ylabel("inches", color="#bbbbbb")
+    for a in (ax, sx, sy):
+        a.tick_params(colors="#aaaaaa")
+    for sp in ax.spines.values():
+        sp.set_color("#555555")
+    fig.tight_layout()
+    fig.savefig(path, format="svg", facecolor=BG)
+    plt.close(fig)
+    with open(path) as f:
+        svg = f.read()
+    svg = re.sub(r'(<path [^>]*?style=")', r'\1vector-effect: non-scaling-stroke; ', svg)
+    with open(path, "w") as f:
+        f.write(svg)
+
+
+def make(out, name="five-finger", values=None):
+    """Flat pattern, previews and exports (not the 3D view: that is five_inflate.py, which takes longer)."""
+    os.makedirs(out, exist_ok=True)
+    pieces, info = build(values)
+    for view, detailed in (("detailed", True), ("outline", False)):
+        for ext, fn in (("svg", write_svg), ("pdf", write_pdf), ("dxf", write_dxf)):
+            fn(os.path.join(out, f"{name}-{view}.{ext}"), pieces, detailed)
+    draw_preview(os.path.join(out, "preview-detailed.svg"), pieces, True)
+    draw_preview(os.path.join(out, "preview-outline.svg"), pieces, False)
+    text = report(info)
+    with open(os.path.join(out, name + ".txt"), "w") as f:
+        f.write(text + "\n")
+    return info, text
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--out", default="out")
+    ap.add_argument("--name", default="five-finger")
+    a = ap.parse_args()
+    info, text = make(a.out, a.name, apply_overrides(os.environ.get("FIVEFINGER")))
+    print(text)
+
+
+if __name__ == "__main__":
+    main()

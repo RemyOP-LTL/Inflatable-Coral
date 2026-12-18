@@ -7,6 +7,7 @@ Inflatable polyps. One sits in each pentagon panel of the skin.
 - `air/` — blowers, ducting and pressure (a separate workstream).
 - `fabric-pattern/` — the sewn nylon pattern, including string channels.
 - `sea-anemone/` — a tube-shaped polyp: two stacked cones, a cap disk and a wavy fringed frill, with a Mac pattern app (flat laser patterns, 3D picture). Its own tool, see its `CLAUDE.md`. Added 2026-11-18.
+- `five-finger/` — the original five-finger design as its own pattern app (port 8850), added 2026-12-17. Same geometry as `fabric-pattern/`. See its `CLAUDE.md`.
 - `motor/` — the motor that winds the string.
 - `electronics/` — custom board with motor controllers and LEDs; controller, power.
 
