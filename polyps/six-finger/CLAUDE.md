@@ -30,6 +30,9 @@ Remy wanted a curved web like a real hand (the first pinch still read as sharp, 
 ## String hole (2026-12-18, Remy)
 `STRING_HOLE` (default 4 mm, 0 = none): a round cut in the middle of the star, where Remy will fix the string with a 3D-printed part. Not shown in the 3D view. The part itself is not designed here.
 
+## Finger notches (2026-12-18, Remy)
+Remy wanted more notches in the finger region: `FINGER_NOTCHES` per finger side (default 4, was 1), evenly spaced by seam length from the web corner to the tip, plus the two round the tip.
+
 ## What the inflation showed (2026-12-16, defaults)
 About 286 mm tall and 168 mm across; fingers splay only a little, the hexagon domes up between them, and the neck creases all round (the hourglass overlap).
 
