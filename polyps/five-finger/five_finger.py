@@ -12,6 +12,7 @@ import argparse
 import json
 import math
 import os
+import re
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
@@ -366,13 +367,12 @@ def build(values=None):
     info = dict(warnings=warn, circ=CIRC, w0=W0, seams=seams, cut_w=float(np.ptp(cut[:, 0])), cut_h=float(np.ptp(cut[:, 1])),
                 cut_area=Polygon(cut).area, tabs=[float(c) for c in tab_centres()] if TUNNEL == 1 else [],
                 string=length_of(tunnel_path()), pieces=2 * FINGERS, notches=n_notch, notch_depth=notch_depth)
-    items, lw, lh = export_items(pieces, False)
-    ew, eh = lw - 20.0, lh - 20.0
-    long_, short = SET_NOW["LASER_BED_LONG"] - 10, SET_NOW["LASER_BED_SHORT"] - 10
-    info["laser_extent"] = (ew, eh)
-    info["fits_bed"] = (ew <= long_ and eh <= short) or (ew <= short and eh <= long_)
+    sheets = nest_sheets(pieces)
+    info["sheets"] = [(w, h) for _, w, h, _ in sheets]
+    info["fits_bed"] = all(s[3] for s in sheets)
     if not info["fits_bed"]:
-        warn.append(f"The {2 * FINGERS} nested pieces need {ew:.0f} x {eh:.0f} mm and will not fit the laser bed in one go.")
+        ew, eh = info["sheets"][0]
+        warn.append(f"The pieces will not fit the laser bed, even spread over several sheets ({ew:.0f} x {eh:.0f} mm all together).")
     return pieces, info
 
 
@@ -401,8 +401,9 @@ def report(info):
     if "inflated" in info:
         z = info["inflated"]
         L.append(f"  Simulated inflated size         {z['height']:.0f} mm tall above the tube end, {z['width']:.0f} mm across the tips")
-    L += [f"  Laser sheet                     nested pieces need {info['laser_extent'][0]:.0f} x {info['laser_extent'][1]:.0f} mm: "
-          + ("fits" if info["fits_bed"] else "DOES NOT FIT"), ""]
+    sizes = ", ".join(f"{w:.0f} x {h:.0f} mm" for w, h in info["sheets"])
+    n = len(info["sheets"])
+    L += [f"  Laser sheets                    {n} sheet{'s' if n > 1 else ''} ({sizes}): " + ("fits" if info["fits_bed"] else "DOES NOT FIT"), ""]
     L += ["Checks:"] + (["  " + w for w in info["warnings"]] or ["  none"])
     return "\n".join(L)
 
@@ -411,33 +412,54 @@ def report(info):
 TITLES = {"A": "PIECE A (cut {n}), as drawn", "B": "PIECE B (cut {n}), mirror image of A"}
 
 
-def nest_transforms(pieces):
-    """One polyp's worth of pieces (each shape FINGERS times), packed close for the laser (see five_nest.py)."""
-    import five_nest
-    cached = getattr(pieces[0], "_nest", None)
-    if cached:
-        return cached
-    shapes = {f"{p.name}{i}": p.items[0][1] for p in pieces for i in range(FINGERS)}
+def _fits(w, h):
     long_, short = SET_NOW["LASER_BED_LONG"] - 10.0, SET_NOW["LASER_BED_SHORT"] - 10.0
+    return (w <= long_ and h <= short) or (w <= short and h <= long_)
+
+
+def _nest_one(shapes):
+    """Pack these shapes close (see five_nest.py). Returns (transforms, width, height, fits one bed)."""
+    import five_nest
+    bed = (SET_NOW["LASER_BED_LONG"] - 10.0, SET_NOW["LASER_BED_SHORT"] - 10.0)
     for res in (1.5, 1.0, 2.0, 3.0):                 # the packing is trial and error: try a few grids until one fits the bed
         five_nest.RES = res
-        tr = five_nest.nest(shapes, SET_NOW["NEST_GAP"], (long_, short))
+        tr = five_nest.nest(shapes, SET_NOW["NEST_GAP"], bed)
         pts = np.vstack([five_nest.apply(shapes[n], tr[n]) for n in shapes])
-        w, h = np.ptp(pts[:, 0]), np.ptp(pts[:, 1])
-        if (w <= long_ and h <= short) or (w <= short and h <= long_):
+        w, h = float(np.ptp(pts[:, 0])), float(np.ptp(pts[:, 1]))
+        if _fits(w, h):
             break
     polys = [Polygon(five_nest.apply(shapes[n], tr[n])).buffer(0) for n in shapes]
     for i in range(len(polys)):
         for j in range(i + 1, len(polys)):
             if polys[i].intersection(polys[j]).area > 0.5:
                 raise SystemExit("The laser layout came out with overlapping pieces. Try a larger space between pieces.")
-    pieces[0]._nest = tr
-    return tr
+    return tr, w, h, _fits(w, h)
 
 
-def export_items(pieces, detailed):
+def nest_sheets(pieces):
+    """One polyp's worth of pieces (each shape FINGERS times) on as few laser sheets as they fit on. Each sheet gets an
+    even share of both shapes. Returns a list of (transforms, width, height, fits)."""
+    cached = getattr(pieces[0], "_nest", None)
+    if cached:
+        return cached
+    for count in range(1, min(4, FINGERS) + 1):
+        sheets = []
+        for k in range(count):
+            shapes = {f"{p.name}{i}": p.items[0][1] for p in pieces for i in range(k, FINGERS, count)}
+            sheets.append(_nest_one(shapes))
+            if not sheets[-1][3]:
+                break
+        if all(s[3] for s in sheets):
+            break
+    else:                                            # not even four sheets will do: show it all on one
+        sheets = [_nest_one({f"{p.name}{i}": p.items[0][1] for p in pieces for i in range(FINGERS)})]
+    pieces[0]._nest = sheets
+    return sheets
+
+
+def export_items(pieces, detailed, sheet=0):
     """Everything an export file draws, true size in mm, y down, 10 mm margin. detailed=False keeps only the cut lines
-    (outline and crotch slash) of every piece to be cut, nested. Returns (items, width, height)."""
+    (outline and crotch slash) of the pieces on one laser sheet, nested. Returns (items, width, height)."""
     items = []
     if detailed:
         x = 0.0
@@ -450,9 +472,9 @@ def export_items(pieces, detailed):
             x += max(hi[0] - lo[0], 120.0) + 30.0
     else:
         import five_nest
-        tr = nest_transforms(pieces)
+        tr = nest_sheets(pieces)[sheet][0]
         for p in pieces:
-            for i in range(FINGERS):
+            for i in (i for i in range(FINGERS) if f"{p.name}{i}" in tr):
                 items += [(k, five_nest.apply(a, tr[f"{p.name}{i}"]), t) for k, a, t in p.items if k == "cut"]
     allp = np.vstack([a for k, a, t in items])
     lo = allp.min(axis=0) - 10.0
@@ -461,8 +483,8 @@ def export_items(pieces, detailed):
     return items, float(hi[0] - lo[0]), float(hi[1] - lo[1])
 
 
-def write_svg(path, pieces, detailed):
-    items, w, h = export_items(pieces, detailed)
+def write_svg(path, pieces, detailed, sheet=0):
+    items, w, h = export_items(pieces, detailed, sheet)
     style = {"cut": 'stroke="#d00000" stroke-width="0.5" fill="none"',
              "sew": 'stroke="#1d4ed8" stroke-width="0.4" stroke-dasharray="3 2" fill="none"',
              "stitch": 'stroke="#0a8a4a" stroke-width="0.4" stroke-dasharray="3 2" fill="none"',
@@ -482,9 +504,9 @@ def write_svg(path, pieces, detailed):
         f.write("\n".join(out))
 
 
-def write_pdf(path, pieces, detailed):
+def write_pdf(path, pieces, detailed, sheet=0):
     """True-size PDF: the page is exactly as big as the drawing. Laser version: black 0.001 in lines, nothing else."""
-    items, w, h = export_items(pieces, detailed)
+    items, w, h = export_items(pieces, detailed, sheet)
     fig = plt.figure(figsize=(w / 25.4, h / 25.4))
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, w); ax.set_ylim(h, 0); ax.axis("off")
@@ -503,10 +525,10 @@ def write_pdf(path, pieces, detailed):
     plt.close(fig)
 
 
-def write_dxf(path, pieces, detailed):
+def write_dxf(path, pieces, detailed, sheet=0):
     """Plain ASCII DXF (R12), millimetres, y up. Layer CUT (closed outlines) and SLITS (the crotch slashes); detailed adds
     SEW, STITCH, MARK, LABELS, TITLES."""
-    items, w, h = export_items(pieces, detailed)
+    items, w, h = export_items(pieces, detailed, sheet)
     code = []
 
     def put(c, v):
@@ -546,10 +568,26 @@ BG = "#1c1b1a"
 
 
 def draw_preview(path, pieces, detailed):
-    """The preview for the app, a dark-background SVG with constant line width when zoomed."""
-    import re
+    """The preview for the app, a dark-background SVG with constant line width when zoomed. Several laser sheets are
+    drawn one under the other."""
     matplotlib.rcParams["svg.fonttype"] = "none"
-    items, w, h = export_items(pieces, detailed)
+    beds = []                                               # (left, top, width, height, label) of each laser bed drawn
+    if detailed:
+        items, w, h = export_items(pieces, True)
+    else:
+        items, w, top = [], 0.0, 0.0
+        count = len(nest_sheets(pieces))
+        for k in range(count):
+            part, pw, ph = export_items(pieces, False, k)
+            bw_, bh_ = SET_NOW["LASER_BED_LONG"], SET_NOW["LASER_BED_SHORT"]
+            if (pw - 20) < (ph - 20):                       # the bed, turned the way the layout is longer
+                bw_, bh_ = bh_, bw_
+            items += [(kind, a + [0.0, top], t) for kind, a, t in part]
+            label = f"laser bed {SET_NOW['LASER_BED_SHORT']:g} x {SET_NOW['LASER_BED_LONG']:g} mm"
+            beds.append((5.0, 5.0 + top, bw_, bh_, f"sheet {k + 1} of {count}, {label}" if count > 1 else label))
+            w = max(w, pw, 10 + bw_)
+            top += max(ph, 10 + bh_) + 20.0
+        h = top - 20.0
     wide = 10 if detailed else 14
     fig = plt.figure(figsize=(wide, max(4.0, wide * h / w + 1.0)), facecolor=BG)
     ax = fig.add_subplot(111, facecolor=BG)
@@ -561,15 +599,10 @@ def draw_preview(path, pieces, detailed):
             ax.text(a[0][0], a[0][1], t, fontsize=8, color="#d0d0d0")
         else:
             ax.plot(a[:, 0], a[:, 1], color=col[k][0], ls=col[k][1], lw=col[k][2])
+    for x, y, bw_, bh_, label in beds:
+        ax.plot([x, x + bw_, x + bw_, x, x], [y, y, y + bh_, y + bh_, y], color="#8fd18f", ls=(0, (6, 4)), lw=1.0)
+        ax.text(x + 5, y + bh_ - 4, label, fontsize=8, color="#8fd18f", va="bottom")
     xmax, ymax = w, h
-    if not detailed:                                        # the laser bed (dashed), turned the way the layout is longer
-        bw_, bh_ = SET_NOW["LASER_BED_LONG"], SET_NOW["LASER_BED_SHORT"]
-        if (w - 20) < (h - 20):
-            bw_, bh_ = bh_, bw_
-        ax.plot([5, 5 + bw_, 5 + bw_, 5, 5], [5, 5, 5 + bh_, 5 + bh_, 5], color="#8fd18f", ls=(0, (6, 4)), lw=1.0)
-        ax.text(10, 5 + bh_ - 4, f"laser bed {SET_NOW['LASER_BED_SHORT']:g} x {SET_NOW['LASER_BED_LONG']:g} mm",
-                fontsize=8, color="#8fd18f", va="bottom")
-        xmax, ymax = max(w, 10 + bw_), max(h, 10 + bh_)
     ax.set_xlim(0, xmax); ax.set_ylim(ymax, 0)
     ax.set_aspect("equal")
     ax.grid(alpha=.12, color="#ffffff")
@@ -594,9 +627,13 @@ def make(out, name="five-finger", values=None):
     """Flat pattern, previews and exports (not the 3D view: that is five_inflate.py, which takes longer)."""
     os.makedirs(out, exist_ok=True)
     pieces, info = build(values)
-    for view, detailed in (("detailed", True), ("outline", False)):
-        for ext, fn in (("svg", write_svg), ("pdf", write_pdf), ("dxf", write_dxf)):
-            fn(os.path.join(out, f"{name}-{view}.{ext}"), pieces, detailed)
+    for old in os.listdir(out):                              # extra sheets left from other settings
+        if re.fullmatch(re.escape(name) + r"-outline\d\.(svg|pdf|dxf)", old):
+            os.remove(os.path.join(out, old))
+    for ext, fn in (("svg", write_svg), ("pdf", write_pdf), ("dxf", write_dxf)):
+        fn(os.path.join(out, f"{name}-detailed.{ext}"), pieces, True)
+        for k in range(len(info["sheets"])):                 # sheet 2 is ...-outline2, and so on
+            fn(os.path.join(out, f"{name}-outline{k + 1 if k else ''}.{ext}"), pieces, False, k)
     draw_preview(os.path.join(out, "preview-detailed.svg"), pieces, True)
     draw_preview(os.path.join(out, "preview-outline.svg"), pieces, False)
     text = report(info)

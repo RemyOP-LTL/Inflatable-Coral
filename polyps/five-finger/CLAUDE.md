@@ -16,7 +16,8 @@ The **original** five-finger polyp (design `polyp-5-taper`) as its own pattern a
 ## Checked (2026-12-17)
 - `python3 check_original.py`: sewing line, cut line, slash and tab stitch lines identical to `make_pattern.py` for all three guide types (0.000000 mm), and the laser DXF (exported with notches off) read back has 10 outlines of the original area. Run it after changing the shape maths. Once Remy asks for a shape change it will, correctly, stop matching.
 - Inflated 3D: 173 mm tall above the tube, 247 mm across the tips, same as `sim_polyp.py`.
-- Laser layout, 24 x 36 in bed: all 10 pieces fit with no guides (875 x 595 mm), tabs, or the continuous tunnel (which only fits because of the notches). 8 fingers do not fit one sheet; Checks says so.
+- Laser layout, 24 x 36 in bed: all 10 pieces fit with no guides (875 x 595 mm), tabs, or the continuous tunnel (which only fits because of the notches). Layouts too big for one sheet (6 fingers with tabs, 8 with the tunnel, 350 mm fingers) are split over 2 to 4 sheets, added 2026-12-18 at Remy's request: each gets an even share of A and B, files are `-outline`, `-outline2`, ..., and saving asks once per sheet. Checks warns only if even four sheets won't do.
+- 4, 5 and 6 fingers: pattern and 3D view checked (inflated 240, 247, 253 mm across).
 - Page tried in a browser. Not tried: the Mac window, `install-app.sh`, and the Mac save window.
 
 ## Not here (still in `../fabric-pattern/`)
