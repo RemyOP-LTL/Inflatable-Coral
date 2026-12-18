@@ -21,8 +21,11 @@ Body 200 mm tall, 150 / 130 / 150 mm across, neck at 100; finger 100 long, 40 mm
 - Mac app and save window not tried on this tool. Tested as a page on a spare port; exports read back.
 - Very wide finger tips (75 mm at the default size) make neighbouring allowances overlap; the Checks list warns.
 
-## Rounded webbing (2026-12-17, Remy)
-Remy wanted the webbing between fingers to neck down with a rounded shape, to separate the fingers. New setting `WEB_ROUND` (default 14 mm, 0 = old sharp V): each finger's side leaves its base corner along the base line and turns up in a round fillet, so the finger pinches in by that much above its base. Same shape on outer fingers and star arms, so seams still match. At 14 the fingers read as separate; at 24 they separate a lot but the fabric bunches more at the base between fingers (simulation).
+## Finger shape (2026-12-17, Remy)
+Remy wanted a curved web like a real hand (the first pinch still read as sharp, and did nothing above about 16 mm), and tips allowed to be wider than the finger base.
+- Each corner between two fingers is one smooth curve (`web_curve`), `WEB_ROUND` radius, default 18 mm. The neck is base width minus 2 x radius. Star arms meet at 60 degrees, so their curve differs from the halves' but is solved to the same seam length.
+- Above the neck an S curve runs out to the round tip, so `FINGER_TIP_WIDTH` may exceed the neck. The limit is the neighbours' seam allowances touching: the numbers file gives the widest tip (62 mm at defaults) and Checks warns past it.
+- The 3D view's fabric folding resistance (`BEND`) was raised to 4.0 so folds are not jagged. Real thin nylon will crinkle more than the picture.
 
 ## What the inflation showed (2026-12-16, defaults)
 About 286 mm tall and 168 mm across; fingers splay only a little, the hexagon domes up between them, and the neck creases all round (the hourglass overlap).
