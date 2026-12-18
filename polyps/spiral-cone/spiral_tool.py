@@ -58,6 +58,32 @@ FIELDS = [
 DEFAULTS = {k: getattr(S, k) for k in S.NAMES}
 PAGE_DEFAULTS = dict(DEFAULTS, FABRIC_WIDTH=round(DEFAULTS["FABRIC_WIDTH"] / 25.4, 3))   # the page shows fabric width in inches
 SNAPS = os.path.join(HERE, "snapshots")
+KEEP = os.path.join(HERE, "last-settings.json")   # the settings on screen, so a refresh or reopening keeps them
+
+
+def keep_settings(params):
+    """Remember the settings that differ from the starting values (so a new version's new starting values still apply)."""
+    try:
+        keep = {}
+        for _sec, name, *_ in FIELDS:
+            v = float(params.get(name, PAGE_DEFAULTS[name]))
+            if v == v and abs(v) <= 1e4 and v != PAGE_DEFAULTS[name]:
+                keep[name] = v
+        with open(KEEP + ".new", "w") as f:
+            json.dump(keep, f)
+        os.replace(KEEP + ".new", KEEP)
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass                                           # never let this stop the tool
+
+
+def last_settings():
+    try:
+        with open(KEEP) as f:
+            d = json.load(f)
+        return {name: float(d[name]) for _sec, name, *_ in FIELDS if name in d}
+    except (OSError, ValueError, TypeError):
+        return {}
+
 LOCK = threading.Lock()
 
 
@@ -217,7 +243,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/":
-            meta = dict(fields=FIELDS, defaults=PAGE_DEFAULTS)
+            meta = dict(fields=FIELDS, defaults=PAGE_DEFAULTS, last=last_settings())
             self.send(200, PAGE.replace("__META__", json.dumps(meta)), "text/html; charset=utf-8")
         elif path == "/api/version":
             self.send(200, json.dumps(version()), "application/json")
@@ -247,7 +273,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urlparse(self.path).path
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        if path == "/api/refresh":
+        if path == "/api/keep":
+            keep_settings(body.get("params"))
+            self.send(200, "{}", "application/json")
+        elif path == "/api/refresh":
+            if body.get("params"):
+                keep_settings(body["params"])
             ok, log = refresh_code()
             self.send(200, json.dumps({"ok": ok, "log": log}), "application/json")
             if ok:
@@ -282,6 +313,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/run":
             try:
                 key, res = run_pattern(body.get("params", {}))
+                keep_settings(body.get("params"))
                 self.send(200, json.dumps({"key": key, **res}), "application/json")
             except (ValueError, SystemExit, TypeError) as e:
                 self.send(400, json.dumps({"error": str(e) or "Those settings don't make a valid cone."}), "application/json")
@@ -367,7 +399,7 @@ PAGE = r"""<!doctype html>
 <script>
 const META = __META__;
 const $ = id => document.getElementById(id);
-const vals = {...META.defaults};
+const vals = {...META.defaults, ...META.last};   // where you left off
 let seq = 0;
 const secs = {};
 var XS = {W: 640, H: 520, ml: 60, mr: 40, mt: 24, mb: 40}, xsFrozen = null, xsDrag = null;
@@ -464,6 +496,8 @@ $('xs').addEventListener('pointerup', xsEnd); $('xs').addEventListener('pointerc
 greyOut(); drawProfile();
 $('reset').onclick = () => { Object.assign(vals, META.defaults); sync(); run(); };
 $('rebuild').onclick = () => run();
+// remember what is typed even before Rebuild is pressed
+window.addEventListener('change', () => fetch('/api/keep', {method: 'POST', body: JSON.stringify({params: vals})}).catch(() => {}));
 async function loadSnaps(select) {
   const names = await fetch('/api/snapshots').then(r => r.json()).catch(() => []);
   snapNames = names;
@@ -600,7 +634,7 @@ fetch('/api/version').then(r => r.json()).then(v => {
 $('refresh-btn').onclick = async () => {
   const btn = $('refresh-btn'), msg = $('refresh-msg');
   btn.disabled = true; msg.textContent = 'Refreshing...';
-  const r = await fetch('/api/refresh', {method: 'POST', body: '{}'}).then(x => x.json()).catch(() => ({ok: false, log: 'Lost the connection.'}));
+  const r = await fetch('/api/refresh', {method: 'POST', body: JSON.stringify({params: vals})}).then(x => x.json()).catch(() => ({ok: false, log: 'Lost the connection.'}));
   if (!r.ok) { msg.textContent = r.log; btn.disabled = false; return; }
   msg.textContent = (r.log || '') + ' Restarting...';
   await new Promise(res => setTimeout(res, 2000));

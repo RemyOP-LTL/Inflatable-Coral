@@ -32,3 +32,6 @@ Tip diameter 30 mm, lap past stitch line 5 mm, underlap 12 mm, frill from 30 mm 
 
 ## Next
 Cut and sew a test pair; adjust air holes, lap and fringe length from what it does.
+
+## Settings are remembered (added 2026-12-18, Remy's request)
+The page writes changed settings to `last-settings.json` (not in git) and loads them on opening, so Refresh tool and reopening keep them. Only values that differ from the starting values are stored, so new starting values still apply.
