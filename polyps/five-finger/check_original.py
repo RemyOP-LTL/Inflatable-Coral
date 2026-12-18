@@ -52,7 +52,7 @@ def main():
 
     # the exported file, read back
     out = tempfile.mkdtemp()
-    F.make(out)
+    F.make(out, values={"NOTCH_DEPTH": 0})              # the original cuts no notches
     o = original(0)
     lines = open(os.path.join(out, "five-finger-outline.dxf")).read().split("\n")
     pairs = list(zip(lines[0::2], lines[1::2]))
