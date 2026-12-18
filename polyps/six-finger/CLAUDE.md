@@ -33,6 +33,9 @@ Remy wanted a curved web like a real hand (the first pinch still read as sharp, 
 ## Finger notches (2026-12-18, Remy)
 Remy wanted more notches in the finger region: `FINGER_NOTCHES` per finger side (default 4, was 1), evenly spaced by seam length from the web corner to the tip, plus the two round the tip.
 
+## Laser path (2026-12-18, Remy)
+The laser crawled at the snips between fingers: each was a 0.8 mm wide wedge, so two nearly touching lines. Each snip is now one open line on layer CUT, and the outline is simplified by 0.05 mm to drop tiny steps. Not yet cut.
+
 ## What the inflation showed (2026-12-16, defaults)
 About 286 mm tall and 168 mm across; fingers splay only a little, the hexagon domes up between them, and the neck creases all round (the hourglass overlap).
 
