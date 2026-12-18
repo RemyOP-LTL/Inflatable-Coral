@@ -13,6 +13,7 @@ Without a spine (dome, an uploaded surface): steps 2 and 3 only (`build_plain`).
 Run:  python3 build_smile.py layouts/_sources/tube-clear5/layout.json --out layouts/smile-tube
       python3 build_smile.py layouts/_sources/dome-edge5/layout.json --out layouts/dome-equal5 --no-spine
 """
+import os
 import argparse, json, os, sys
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -48,6 +49,63 @@ def drop_extension(layout):
     return res
 
 
+RADIAL_W = float(os.environ.get('FRAME_RADIAL_W', 0.25))        # pull of the 'spokes leave a pentagon radially' guideline (0 = off)
+
+
+def split_big(lay, ratio=1.7, aspect=2.2):
+    """Break up big or oddly shaped windows (Remy, 2026-11-17): a window much larger than a normal one, or a long thin partial window next to
+    the spine, gets one brace spoke across it between two of its corners (preferably not a pentagon corner, never a node on the spine edge), chosen so the
+    two pieces are as even as possible. A brace has its own length (not one of the equal loose spokes). Returns the layout with `braces`."""
+    V = np.array(lay["vertices"], float)
+    polys = [list(p) for p in lay["polygons"]]
+    info = [dict(i) for i in lay["polygon_info"]]
+    band = set(lay["clip"]["band"])
+    plate = [len(p) == 5 and not info[i].get("spine") and not (set(p) & band) for i, p in enumerate(polys)]
+    plate_nodes = {v for p, ok in zip(polys, plate) if ok for v in p}
+    def area(idx):
+        P = V[idx]; c = P.mean(0)
+        return 0.5 * float(np.linalg.norm(sum(np.cross(P[k] - c, P[(k + 1) % len(idx)] - c) for k in range(len(idx)))))
+    full = [area(p) for p, ok in zip(polys, plate) if not ok and not (set(p) & band)]
+    med = float(np.median(full)) if full else 1.0
+    braces = []
+    for i in range(len(polys)):
+        p = polys[i]
+        if plate[i] or len(p) < 6:
+            continue
+        a = area(p)
+        c = V[p].mean(0); d = np.linalg.norm(V[p] - c, axis=1)
+        partial = bool(set(p) & band)
+        if not (a > ratio * med or (partial and d.max() / d.min() > aspect)):
+            continue
+        k = len(p)
+        best = None
+        for x in range(k):
+            for y in range(x + 2, k):
+                if x == 0 and y == k - 1:
+                    continue
+                if p[x] in band or p[y] in band:
+                    continue
+                p1, p2 = p[x:y + 1], p[y:] + p[:x + 1]
+                if len(p1) < 3 or len(p2) < 3:
+                    continue
+                a1, a2 = area(p1), area(p2)
+                if min(a1, a2) < 0.3 * med:
+                    continue
+                score = abs(a1 - a2) + 0.6 * med * ((p[x] in plate_nodes) + (p[y] in plate_nodes))      # prefer corners that are not pentagon corners
+                if best is None or score < best[0]:
+                    best = (score, x, y, p1, p2)
+        if best is None:
+            continue
+        _, x, y, p1, p2 = best
+        polys[i] = p1
+        polys.append(p2)
+        j = dict(info[i]); info[i]["centre"] = V[p1].mean(0).round(4).tolist(); j["centre"] = V[p2].mean(0).round(4).tolist(); info.append(j)
+        braces.append([int(p[x]), int(p[y])])
+    res = dict(lay)
+    res["polygons"], res["polygon_info"], res["braces"] = polys, info, braces
+    return res
+
+
 def build(layout, mesh_path, width=4.0, log=print):
     import clip_spine, spine
     layout = drop_extension(layout)
@@ -56,7 +114,12 @@ def build(layout, mesh_path, width=4.0, log=print):
         return build_plain(layout, mesh_path, log)
     lay, _ = clip_spine.clip(layout, curve, width)
     lay["partition"] = partition.partition(lay, lay["clip"]["band"], lay["clip"].get("edge", ()))
-    eq = equalize.equalize(lay, mesh_path, anchor=0.02, round_w=0.05, tree_w=0.1, log=lambda *a: None)
+    eq = equalize.equalize(lay, mesh_path, anchor=0.02, round_w=0.3, tree_w=0.15, radial_w=RADIAL_W, log=lambda *a: None)
+    sb = split_big(eq)                                       # equalising stretches some windows next to the spine: brace the ones that came out big, then equalise again
+    if sb["braces"]:
+        sb["partition"] = partition.partition(sb, sb["clip"]["band"], sb["clip"].get("edge", ()))
+        eq = equalize.equalize(sb, mesh_path, anchor=0.02, round_w=0.3, tree_w=0.15, radial_w=RADIAL_W, log=lambda *a: None)
+        eq["braces"] = sb["braces"]
     res, rep = spine.make(eq, curve, width)
     rep.update(_loose_report(res))
     res["equalized"] = dict(eq["equalized"], **{k: rep[k] for k in ("loose_mean", "loose_min", "loose_max", "loose_spread_pct")})
@@ -66,7 +129,7 @@ def build(layout, mesh_path, width=4.0, log=print):
 def build_plain(layout, mesh_path, log=print):
     layout = drop_extension(layout) if any(x.get('end') for x in layout['polygon_info']) else layout
     lay = dict(layout, partition=partition.partition(layout, ()))
-    eq = equalize.equalize(lay, mesh_path, anchor=0.02, round_w=0.05, tree_w=0.1, log=lambda *a: None)
+    eq = equalize.equalize(lay, mesh_path, anchor=0.02, round_w=0.3, tree_w=0.15, radial_w=RADIAL_W, log=lambda *a: None)
     rep = _loose_report(eq)
     eq["equalized"] = dict(eq["equalized"], **{k: rep[k] for k in ("loose_mean", "loose_min", "loose_max", "loose_spread_pct")})
     return eq, rep

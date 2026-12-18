@@ -47,7 +47,8 @@ def partition(layout, band=(), edge_pairs=()):
                     continue
                 tree.add(e)
                 arms.setdefault(i, []).append([v, w])
-    loose = sorted(tuple(sorted(e)) for e in spokes if e not in tree and e not in spine_all)
+    braces = {frozenset(e) for e in layout.get("braces", [])}
+    loose = sorted(tuple(sorted(e)) for e in spokes if e not in tree and e not in spine_all and e not in braces)
     root, depth = {}, {}
     for i in plates:
         for v in polys[i]:
@@ -58,4 +59,4 @@ def partition(layout, band=(), edge_pairs=()):
     return dict(plates=plates, tree=sorted(tuple(sorted(e)) for e in tree), loose=[list(e) for e in loose],
                 arms={str(k): v for k, v in arms.items()}, spine_spokes=sorted(tuple(sorted(e)) for e in spine_spokes), edge_spokes=sorted(tuple(sorted(e)) for e in edge_spokes),
                 root={str(k): v for k, v in root.items()}, depth={str(k): v for k, v in depth.items()},
-                lost=sorted(lost), band=sorted(int(v) for v in band))
+                braces=sorted(tuple(sorted(e)) for e in braces), lost=sorted(lost), band=sorted(int(v) for v in band))

@@ -22,7 +22,8 @@ echo "1/2  Setting up Python and the libraries (a minute or two the first time).
 .venv/bin/python -m pip install --quiet -r requirements.txt
 
 echo "2/2  Making the app..."
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$HERE/app-icon/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<'PLISTEOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -31,6 +32,7 @@ cat > "$APP/Contents/Info.plist" <<'PLISTEOF'
   <key>CFBundleDisplayName</key><string>Coral Frame Tool</string>
   <key>CFBundleIdentifier</key><string>com.coral.frametool</string>
   <key>CFBundleExecutable</key><string>run</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSUIElement</key><false/>

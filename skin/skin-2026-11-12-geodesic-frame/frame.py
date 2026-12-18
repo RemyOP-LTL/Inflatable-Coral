@@ -77,6 +77,7 @@ class Frame:
         self.loose_id = {frozenset(e): i + 1 for i, e in enumerate(self.loose)}
         self.spine_spokes = {frozenset(e) for e in part.get("spine_spokes", [])}
         self.edge_spokes = {frozenset(e) for e in part.get("edge_spokes", [])}
+        self.braces = {frozenset(e) for e in part.get("braces", [])}
         self._ccw = {}
 
     # ---- helpers -------------------------------------------------------------------------

@@ -31,6 +31,7 @@ sys.path.insert(0, HERE)
 import frame as F                                                    # noqa: E402
 import geom                                                          # noqa: E402
 import patches as PT                                                 # noqa: E402
+import loose_patches as LP                                           # noqa: E402
 
 HEX57 = os.path.join(os.path.dirname(HERE), "hex57")
 SHAPES = os.path.join(HERE, "shapes")
@@ -44,7 +45,7 @@ CDN = "https://cdn.jsdelivr.net/npm/three@0.128.0/"
 lock, cache = threading.Lock(), {}
 CACHE = os.path.join(HERE, "cache")                       # layouts made for a shape at a sizing; git-ignored
 BUILD = threading.Lock()                                  # one layout at a time (they use a whole processor core)
-DEFAULT = dict(pd=100 / 25.4, po=10 / 25.4, spine=4.0, pc=25.0)    # polyp hole 100 mm, pentagon offset 10 mm, spine 4 in, pentagon coverage 25 %
+DEFAULT = dict(pd=100 / 25.4, po=10 / 25.4, spine=4.0, pc=40.0)    # polyp hole 100 mm, pentagon offset 10 mm, spine 4 in, about 40 pentagons
 
 
 def shape_files():
@@ -60,28 +61,57 @@ def shape_files():
 
 
 def pent_size(hole, offset):
-    """Pentagon from the polyp hole and the offset (radial gap between the hole and the circle through the pentagon's corners):
-    circumradius, side (this is also the spoke spacing), and the rim hex57 wants (plastic between hole and the side, may be < 0)."""
-    Rc = hole / 2 + offset
-    return Rc, 2 * Rc * math.sin(math.pi / 5), Rc * math.cos(math.pi / 5) - hole / 2
+    """Pentagon from the polyp hole and the offset (radial gap between the hole and the pentagon's sides, i.e. the pentagon circumscribes
+    a circle of diameter hole + 2*offset): circumradius, side (this is also the spoke spacing), and the rim hex57 wants (= the offset)."""
+    a = hole / 2 + offset
+    return a / math.cos(math.pi / 5), 2 * a * math.tan(math.pi / 5), offset
 
 
-def ensure_raw(sh, hole, offset, spine, cov):
-    """hex57's layout for this surface at this sizing, made once and kept in cache/."""
+def mesh_area(path):
+    """Surface area of a mesh file in square inches (the shape files are in inches)."""
+    import equalize
+    M = equalize.M
+    V, F = (M.read_stl if path.lower().endswith(".stl") else M.read_obj)(path)
+    P = V[F]
+    return float(0.5 * np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1).sum())
+
+
+def _run_hex57(sh, d, hole, offset, spine, cov_frac):
     import spinecurve
-    d = os.path.join(CACHE, sh["id"], f"h{round(hole * 1000)}-o{round(offset * 1000)}-c{round(cov * 10)}")
+    Rc, side, rim = pent_size(hole, offset)
+    has_curve = spinecurve.read_curve(sh["path"]) is not None
+    os.makedirs(d, exist_ok=True)
+    cmd = [sys.executable, "-u", os.path.join(HERE if has_curve else HEX57, "spine_layout.py" if has_curve else "hex57_mesh.py"), sh["path"],
+           "--out", d, "--edge", f"{side:.4f}", "--hole-diameter", f"{hole:.4f}", "--hole-rim", f"{rim:.4f}", "--coverage", f"{max(0.02, min(cov_frac, 0.6)):.4f}"]
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", SPINE_KEEP_OUT=f"{spine / 2 + 1.7 + Rc + 0.8:.2f}")
+    r = subprocess.run(cmd, cwd=HERE if has_curve else HEX57, capture_output=True, text=True, env=env)
+    if r.returncode != 0 or not os.path.isfile(os.path.join(d, "layout.json")):
+        raise ValueError("The layout could not be made for this surface and sizing:\n" + (r.stdout + r.stderr)[-600:])
+    return json.load(open(os.path.join(d, "layout.json")))
+
+
+def count_pentagons(lay):
+    info = lay.get("polygon_info") or []
+    return sum(1 for p, i in zip(lay["polygons"], info) if len(p) == 5 and not i.get("end"))
+
+
+def ensure_raw(sh, hole, offset, spine, n_pent):
+    """hex57's layout for this surface at this sizing and about `n_pent` pentagons, made once and kept in cache/.
+    (v2: the pentagon size now follows hole + offset; older cache folders are not used.)"""
+    d = os.path.join(CACHE, sh["id"], f"v2-h{round(hole * 1000)}-o{round(offset * 1000)}-n{round(n_pent)}-s{round(spine * 10)}")
     raw = os.path.join(d, "raw.json")
     if not os.path.isfile(raw):
         Rc, side, rim = pent_size(hole, offset)
-        has_curve = spinecurve.read_curve(sh["path"]) is not None
-        os.makedirs(d, exist_ok=True)
-        cmd = [sys.executable, "-u", os.path.join(HERE if has_curve else HEX57, "spine_layout.py" if has_curve else "hex57_mesh.py"), sh["path"],
-               "--out", d, "--edge", f"{side:.4f}", "--hole-diameter", f"{hole:.4f}", "--hole-rim", f"{rim:.4f}", "--coverage", f"{max(0.05, min(cov, 60.0)) / 100:.4f}"]
-        env = dict(os.environ, PYTHONIOENCODING="utf-8", SPINE_KEEP_OUT=f"{spine / 2 + 1.7 + Rc + 0.8:.2f}")
-        r = subprocess.run(cmd, cwd=HERE if has_curve else HEX57, capture_output=True, text=True, env=env)
-        if r.returncode != 0 or not os.path.isfile(os.path.join(d, "layout.json")):
-            raise ValueError("The layout could not be made for this surface and sizing:\n" + (r.stdout + r.stderr)[-600:])
-        os.replace(os.path.join(d, "layout.json"), raw)
+        pent_area = 5 / (4 * math.tan(math.pi / 5)) * side * side
+        cov = n_pent * pent_area / mesh_area(sh["path"])
+        lay = _run_hex57(sh, d, hole, offset, spine, cov)
+        got = count_pentagons(lay)
+        if got and abs(got - n_pent) > max(2, 0.08 * n_pent):                 # one correction: coverage is only a rough way to ask for a number
+            lay2 = _run_hex57(sh, d, hole, offset, spine, cov * n_pent / got)
+            if abs(count_pentagons(lay2) - n_pent) < abs(got - n_pent):
+                lay = lay2
+        json.dump(lay, open(raw, "w"))
+        os.remove(os.path.join(d, "layout.json")) if os.path.isfile(os.path.join(d, "layout.json")) else None
         for junk in ("viewer.html", "coverage"):
             p = os.path.join(d, junk)
             if os.path.isdir(p):
@@ -116,6 +146,18 @@ def get_frame(lid, hole=None, offset=None, spine=None, cov=None):
                     cache.clear()
                 cache[key] = F.Frame(res)
     return cache[key]
+
+
+def lp_groups(pt, res=()):
+    """Which patch each non-pentagon spoke belongs to: 1000 + k for the extra spokes hung on pentagon patch k, k for loose patch k."""
+    g = {}
+    for k, lp in enumerate(pt.lp_list):
+        for i in lp["order"]:
+            g[pt.lp.spokes[i]["key"]] = k
+    for idx, pa in enumerate(res):
+        for i in (pa.get("extra") or {}).get("order", []):
+            g[pt.lp.spokes[i]["key"]] = 1000 + idx
+    return g
 
 
 def mesh_path(fr):
@@ -159,7 +201,37 @@ def patcher(lid, sz, w, D, f, maxp=5):
         if len(_pcache) > 12:
             _pcache.clear()
         pt = PT.Patcher(fr, w, D, f, maxp)
-        _pcache[key] = (fr, pt, pt.partition([p["id"] for p in fr.pentagons() if p["ok"]]))
+        res_ = pt.partition([p["id"] for p in fr.pentagons() if p["ok"]])
+        pt.lp = LP.LoosePatcher(fr, w, D, f, pt.sid)                 # spokes outside the pentagon patches, joined into flat pieces too
+        best = None
+        for cap in (10, 16, 24, 400):                                # fewest open spoke ends wins (Remy: minimise connections, not patches)
+            for pa in res_:
+                pa.pop("extra", None)
+            free_ = set(range(len(pt.lp.spokes)))
+            for pa in res_:                                          # first hang free spokes on the open tips and corners of the pentagon patches
+                ex = pt.lp.extend(pt, pa, free_, cap)
+                if ex["order"]:
+                    ex["lp"] = pt.lp
+                    pa["extra"] = ex
+                    free_ -= set(ex["order"])
+            lpl = pt.lp.all(free_)
+            for lp_ in lpl:
+                free_ -= set(lp_["order"])
+            pt.lp.regroup(pt, res_, lpl, free_)                      # no tiny pieces: merge into neighbours, or grow to at least 10 spokes
+            small = sum(1 for l in lpl if len(l["order"]) < LP.MIN_PIECE)
+            score = (len(free_) + small, pt.lp.connections(pt, res_, lpl, free_))
+            print('cap', cap, 'connections', score[1], 'bad', score[0], 'loose patches', len(lpl), flush=True) if os.environ.get('FRAME_DEBUG') else None
+            if best is None or score < best[0]:
+                best = (score, cap, lpl, {id(pa): pa.get("extra") for pa in res_})
+        score, cap, lpl, exs = best
+        for pa in res_:
+            if exs[id(pa)]:
+                pa["extra"] = exs[id(pa)]
+            else:
+                pa.pop("extra", None)
+        pt.lp_list = lpl
+        pt.connections = score[1]
+        _pcache[key] = (fr, pt, res_)
     return _pcache[key]
 
 
@@ -170,6 +242,17 @@ def spine_outline(fr, w, D, f, hole):
 
 
 _curves = {}
+_surfaces = {}
+
+
+def surface_for(fr):
+    p = mesh_path(fr)
+    if not p:
+        return None
+    if p not in _surfaces:
+        import equalize
+        _surfaces[p] = equalize.Surface(p)
+    return _surfaces[p]
 
 
 def curve_for(fr):
@@ -223,7 +306,7 @@ def frame_payload(fr, rings):
         spine = dict(width=sp["width"], length=sp["outline_length"], hole=sp["hole"], bumps=sp["attach"], outline=sp["outline"], mesh=sp["mesh"],
                      tabs=sp.get("tabs", []), partial=sum(bool(i.get("partial")) for i in fr.info))
     return dict(vertices=V, normals=N, edges=edges, pentagons=pents, plates=plates, summary=summary, hole=fr.hole_diameter, spine=spine,
-                equalized=fr.layout.get("equalized"), loose_lengths=loose_lengths, edge_d=[t["d"] for t in (fr.spine or {}).get("edges", [])], spine_width=(fr.spine or {}).get("width"),
+                equalized=fr.layout.get("equalized"), loose_lengths=loose_lengths, edge_d=[t["d"] for t in (fr.spine or {}).get("edges", [])] + [round(float(np.linalg.norm(fr.V[a] - fr.V[b])), 3) for a, b in (tuple(e) for e in fr.braces)], spine_width=(fr.spine or {}).get("width"),
                 params={k: fr.params.get(k) for k in ("EDGE", "MESH_FILE", "HOLE_DIAMETER", "PENT_ACROSS")})
 
 
@@ -308,14 +391,33 @@ class Handler(BaseHTTPRequestHandler):
                 import mesh3d
                 w_, D_, f_ = fnum(q, "w", 1.25), fnum(q, "d", 1.25), fnum(q, "f", 0.5)
                 fr, pt, res = patcher(q["layout"][0], sizing(q), w_, D_, f_, int(fnum(q, "mp", 5)))
-                return self.send(mesh3d.build(fr, curve_for(fr), w_, D_, f_, fr.hole_diameter, pt, res))
+                return self.send(mesh3d.build(fr, curve_for(fr), w_, D_, f_, fr.hole_diameter, pt, res, surface=surface_for(fr), groups=lp_groups(pt, res)))
             if path in ("/api/patches", "/api/patch", "/api/spine_outline", "/api/loose"):
                 lid, sz = q["layout"][0], sizing(q)
                 w, D, f, hole = fnum(q, "w", 1.25), fnum(q, "d", 1.25), fnum(q, "f", 0.5), fnum(q, "hole", 0.25)
                 fr, pt, res = patcher(lid, sz, w, D, f, int(fnum(q, "mp", 5)))
                 if path == "/api/patches":
-                    return self.send(dict(patches=[dict(id=i, plates=p["order"], parts=len(p["order"]), fits=pt.payload(p)["size"]) for i, p in enumerate(res)]))
+                    n0 = len(res)
+                    loose_keys = {frozenset(e) for e in fr.loose}
+                    edge_d = {t["node"]: t["d"] for t in (fr.spine or {}).get("edges", [])}
+                    def own_of(sp):
+                        return [edge_d.get(x["a"]) if x["edge"] else round(float(np.linalg.norm(fr.V[x["a"]] - fr.V[x["b"]])), 3) for x in sp if x["key"] not in loose_keys]
+                    out_ = []
+                    for i, p in enumerate(res):
+                        sp = [pt.lp.spokes[j] for j in p["extra"]["order"]] if p.get("extra") else []
+                        out_.append(dict(id=i, plates=p["order"], parts=len(p["order"]), fits=pt.payload(p)["size"], n_extra=len(sp),
+                                         n_loose=sum(1 for x in sp if x["key"] in loose_keys), own_d=own_of(sp)))
+                    for k, lp in enumerate(pt.lp_list):
+                        sp = [pt.lp.spokes[i] for i in lp["order"]]
+                        own = [round(float(np.linalg.norm(fr.V[x["a"]] - fr.V[x["b"]])), 3) if not x["edge"] else None for x in sp]
+                        edge_d = {t["node"]: t["d"] for t in (fr.spine or {}).get("edges", [])}
+                        out_.append(dict(id=n0 + k, plates=[], parts=0, loose=True, k=k, n_spokes=len(sp), fits=dict(fits=True),
+                                         n_loose=sum(1 for x in sp if x["key"] in {frozenset(e) for e in fr.loose}),
+                                         own_d=[edge_d.get(x["a"]) if x["edge"] else round(float(np.linalg.norm(fr.V[x["a"]] - fr.V[x["b"]])), 3) for x in sp if x["key"] not in {frozenset(e) for e in fr.loose}]))
+                    return self.send(dict(patches=out_))
                 if path == "/api/patch":
+                    if "lp" in q:
+                        return self.send(pt.lp.payload(pt.lp_list[int(q["lp"][0])], fr.hole_diameter, hole))
                     pent = int(q["pent"][0])
                     for p in res:
                         if pent in p["T"]:

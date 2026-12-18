@@ -76,6 +76,13 @@ def make(layout, curve, width=4.0, hole=0.25):
         d = np.array([sg[e] - sg[w], u[e] - u[w]]); n = float(np.linalg.norm(d)) or 1.0
         edges.append(dict(edge=int(e), node=int(w), sigma=round(float(sg[e]), 3), u=round(float(u[e]), 3),
                           dir=[round(float(d[0] / n), 4), round(float(d[1] / n), 4)], d=round(float(np.linalg.norm(V[w] - V[e])), 3)))
+    tab_nodes = {t["node"] for t in tabs}                   # a node already tied to the spine by a short spoke needs no second long one (Remy, 2026-11-18); one long spoke per node at most
+    keep, seen = [], set()
+    for t in sorted(edges, key=lambda t: t["d"]):
+        if t["node"] in tab_nodes or t["node"] in seen:
+            continue
+        seen.add(t["node"]); keep.append(t)
+    edges = keep
     out = dict(layout)
     out["polygon_info"] = info
     out["description"] = "Cut by the spine. " + layout.get("description", "")

@@ -40,7 +40,7 @@ class Surface:
         return X - ((X - p) * n).sum(1)[:, None] * n
 
 
-def equalize(layout, mesh_path, length=None, iters=600, plate_scale=1.0, log=print, anchor=0.05, lam=3.0, round_w=0.5, tree_w=0.3, band_w=30.0):
+def equalize(layout, mesh_path, length=None, iters=600, plate_scale=1.0, log=print, anchor=0.05, lam=3.0, round_w=0.5, tree_w=0.3, band_w=30.0, radial_w=0.0):
     V = np.array(layout["vertices"], float)
     polys = layout["polygons"]
     surf = Surface(mesh_path)
@@ -87,6 +87,17 @@ def equalize(layout, mesh_path, length=None, iters=600, plate_scale=1.0, log=pri
             A.append(p[i]); B.append(p[(i + 2) % k]); T.append(2 * (L if part is None else (L + Lt) / 2) * math.sin(al / 2)); W.append(round_w)
     A, B, T, W = np.array(A), np.array(B), np.array(T), np.array(W)
     n = len(V)
+    # guideline (Remy, 2026-11-18): a spoke leaving a pentagon corner runs radially, along the line from the polyp centre through that corner
+    nbrs = {}
+    for p in polys:
+        for a, b in zip(p, p[1:] + p[:1]):
+            nbrs.setdefault(a, set()).add(b); nbrs.setdefault(b, set()).add(a)
+    RAD = []                                                          # (plate corners, corner, far node)
+    if radial_w > 0:
+        for p in pent:
+            for v in p:
+                for w_ in nbrs[v] - set(p):
+                    RAD.append((list(p), v, w_))
     start = V.copy()
     from scipy.optimize import least_squares
     from scipy.sparse import lil_matrix
@@ -94,7 +105,7 @@ def equalize(layout, mesh_path, length=None, iters=600, plate_scale=1.0, log=pri
     # how far each node sits off the surface (nearest surface point and its plane, refreshed each round).
     rows = len(A)
     nb_ = len(((layout.get('partition') or {}).get('band', [])))
-    pat = lil_matrix((rows + 2 * n + nb_, 3 * n), dtype=int)
+    pat = lil_matrix((rows + 2 * n + nb_ + len(RAD), 3 * n), dtype=int)
     for r, (a_, b_) in enumerate(zip(A, B)):
         pat[r, 3 * a_:3 * a_ + 3] = 1; pat[r, 3 * b_:3 * b_ + 3] = 1
     for i in range(n):
@@ -102,13 +113,23 @@ def equalize(layout, mesh_path, length=None, iters=600, plate_scale=1.0, log=pri
         pat[rows + n + i, 3 * i:3 * i + 3] = 1
     for k, b_ in enumerate(band):
         pat[rows + 2 * n + k, 3 * b_:3 * b_ + 3] = 1
+    for k, (pp, v, w_) in enumerate(RAD):
+        for q in pp + [w_]:
+            pat[rows + 2 * n + nb_ + k, 3 * q:3 * q + 3] = 1
+    RP = np.array([r[0] for r in RAD], int).reshape(-1, 5); RV = np.array([r[1] for r in RAD], int); RW = np.array([r[2] for r in RAD], int)
     X0 = start.copy()
     for rnd in range(12):
         _, k = surf.tree.query(V); P0, N0 = surf.pts[k], surf.nrm[k]
         onmesh = (np.linalg.norm(V - P0, axis=1) < 1.5).astype(float)       # nodes in the extra rows past the open edges are not on the mesh: leave them free
+        def radial_res(X):
+            if not len(RV):
+                return np.zeros(0)
+            c = X[RP].mean(1); r = X[RV] - c; r /= np.linalg.norm(r, axis=1)[:, None]
+            d = X[RW] - X[RV]; perp = d - (d * r).sum(1)[:, None] * r
+            return radial_w * np.linalg.norm(perp, axis=1)
         def res(x):
             X = x.reshape(-1, 3)
-            return np.concatenate([(np.linalg.norm(X[B] - X[A], axis=1) - T) * W, lam * onmesh * ((X - P0) * N0).sum(1), anchor * np.linalg.norm(X - X0, axis=1), band_w * np.linalg.norm(X[band] - X0[band], axis=1)])
+            return np.concatenate([(np.linalg.norm(X[B] - X[A], axis=1) - T) * W, lam * onmesh * ((X - P0) * N0).sum(1), anchor * np.linalg.norm(X - X0, axis=1), band_w * np.linalg.norm(X[band] - X0[band], axis=1), radial_res(X)])
         sol = least_squares(res, V.ravel(), jac_sparsity=pat.tocsr(), method="trf", max_nfev=25)
         V = sol.x.reshape(-1, 3)
         V = np.where((np.linalg.norm(V - P0, axis=1) < 1.5)[:, None], surf.snap(V), V) if rnd == 11 else V

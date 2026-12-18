@@ -9,13 +9,24 @@
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#161a18; --panel:#1f2522; --ink:#e8ece9; --mute:#9aa69f; --line:#34403a; --accent:#4fc08d; --warn:#ff7b6e; } }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
-  header { padding:12px 20px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
-  header h1 { margin:0; font-size:18px; } header span { color:var(--mute); font-size:13px; }
+  header { padding:5px 14px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; gap:12px; align-items:center; }
+  header h1 { margin:0; font-size:15px; white-space:nowrap; } header span { color:var(--mute); font-size:12px; }
+  header #ver { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  header button { padding:3px 10px; font-size:13px; white-space:nowrap; }
   .wrap { display:grid; grid-template-columns:300px 1fr; gap:16px; padding:16px; align-items:start; }
   .wrap > div:first-child { align-self:stretch; }
-  #rebuildCard { position:sticky; top:8px; z-index:20; box-shadow:0 4px 14px rgba(0,0,0,.35); }
-  #rebuildCard.need { border-color:var(--accent); }
-  #rebuildCard input[type=text], #rebuildCard select { width:100%; }
+  #rebuildCard { position:sticky; top:8px; z-index:20; box-shadow:0 4px 14px rgba(0,0,0,.35); background:#262423; border:1px solid #3d3a38; border-radius:12px; padding:20px 14px 14px; color:#e8e4e0; --r:#e07a5f; }
+  #rebuildCard.need { border-color:var(--r); }
+  #rebuildCard #rebuild { display:block; width:100%; height:34px; padding:0; border:0; border-radius:6px; font-size:15px; font-weight:700; background:var(--r); color:#fff; cursor:pointer; }
+  #rebuildCard #rebuild:disabled { background:#6e4538; color:#8f8680; opacity:1; cursor:default; }
+  #rebuildCard #resetVals { display:inline-block; margin:11px 0 9px; font-size:14px; color:#b9b2ac; text-decoration:underline; }
+  #rebuildCard .rrow { display:flex; gap:9px; margin-bottom:7px; }
+  #rebuildCard input[type=text] { flex:1; min-width:0; height:33px; padding:0 8px; border:1px solid #3d3a38; border-radius:6px; background:#1b1a19; color:#e8e4e0; font-size:14px; }
+  #rebuildCard input::placeholder { color:#9a928c; }
+  #rebuildCard #cfgSave { height:33px; padding:0 14px; border:1.5px solid var(--r); border-radius:6px; background:transparent; color:var(--r); font-size:14px; font-weight:700; cursor:pointer; }
+  #rebuildCard select { width:100%; height:30px; padding:0 6px; border:1px solid #3d3a38; border-radius:5px; background:#1b1a19; color:#e8e4e0; font-size:13px; }
+  #rebuildCard .note { color:#9a928c; margin-top:6px; } #rebuildCard .note:empty { display:none; }
+  #rebuildCard #cfgDel { font-size:13px; color:#9a928c; text-decoration:underline; }
   @media (max-width: 900px) { .wrap { grid-template-columns:1fr; } #rebuildCard { position:static; } }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:14px; }
   .card h2 { margin:0 0 8px; font-size:14px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); }
@@ -43,20 +54,20 @@
 </style>
 </head>
 <body>
-<header><h1>Frame tool</h1><span>Spokes with round ends, pentagons as solid plates, loose spokes riveted at both ends, spine along the inside of the curve.</span>
-  <span id="ver" style="margin-left:auto"></span>
-  <button id="refresh-btn" title="Load the newest version of the tool (anything Claude changed or pushed)">Refresh tool</button>
-  <span id="refresh-msg"></span></header>
+<header><h1>Frame tool</h1>
+  <span id="ver"></span>
+  <span id="refresh-msg"></span>
+  <button id="refresh-btn" title="Load the newest version of the tool (anything Claude changed or pushed)">Refresh tool</button></header>
 <div class="wrap">
   <div>
     <div class="card" id="rebuildCard">
-      <button class="primary" id="rebuild" style="width:100%" disabled>Rebuild</button>
-      <div class="note" id="sizeNote" style="margin:6px 0">Nothing to rebuild.</div>
-      <label>Save this setup as</label>
-      <div class="row"><input type="text" id="cfgName" placeholder="name, e.g. tube 100 mm hole"><button id="cfgSave">Save</button></div>
-      <label>Saved setups</label>
-      <div class="row"><select id="cfgList" style="flex:3"></select><button id="cfgLoad">Load</button><button id="cfgDel" title="Delete the selected setup">&times;</button></div>
+      <button id="rebuild" disabled>Rebuild</button>
+      <div class="note" id="sizeNote" style="display:none"></div>
+      <a href="#" id="resetVals">Reset to the starting values</a>
+      <div class="rrow"><input type="text" id="cfgName" placeholder="Snapshot name (optional)"><button id="cfgSave">Save</button></div>
+      <select id="cfgList"></select>
       <div class="note" id="cfgNote"></div>
+      <a href="#" id="cfgDel" style="display:none">Delete this snapshot</a>
     </div>
     <div class="card">
       <h2>Shape</h2>
@@ -74,12 +85,12 @@
       <div class="sz"><label>Polyp hole diameter</label><input type="number" id="pd" step="any"><span class="u"></span></div>
       <div class="sz"><label>Pentagon offset</label><input type="number" id="po" step="any"><span class="u"></span></div>
       <div class="note" id="pentNote"></div>
-      <div class="sz"><label>Pentagon coverage (target)</label><input type="number" id="pc" min="5" max="60" step="1"><span>%</span></div>
+      <div class="sz"><label>Number of pentagons (approx.)</label><input type="number" id="pc" min="4" max="300" step="1"><span></span></div>
       <div class="sz"><label>Most pentagons in a patch</label><input type="number" id="mp" min="1" max="60" step="1"><span></span></div>
       <div class="sz"><label>Spoke width</label><input type="number" id="sw" step="any"><span class="u"></span></div>
       <div class="sz"><label>Spoke tip diameter</label><input type="number" id="td" step="any"><span class="u"></span></div>
       <div class="sz"><label>Tip transition radius</label><input type="number" id="tr" step="any"><span class="u"></span></div>
-      <div class="note">The offset is the gap between the polyp hole and the circle through the pentagon's corners. The pentagon's side is also the spoke spacing. The tip diameter cannot be smaller than the width. Where a spoke runs into a pentagon the radius is the transition radius but never more than a third of the hole diameter. Where two spokes meet at a node and their straight edges would run into each other inside the tip circle, that corner is rounded until it is tangent to the tip circle.</div>
+      <div class="note">The offset is the gap between the polyp hole and the pentagon's sides (the pentagon is drawn around a circle of hole + 2 x offset). The pentagon's side is also the spoke spacing. The tip diameter cannot be smaller than the width. Where a spoke runs into a pentagon the radius is the transition radius but never more than a third of the hole diameter. Where two spokes meet at a node and their straight edges would run into each other inside the tip circle, that corner is rounded until it is tangent to the tip circle.</div>
       <div class="sz"><label>Rivet hole diameter</label><input type="number" id="rh" step="any"><span class="u"></span></div>
       <div class="sz"><label>Router gap between parts</label><input type="number" id="cl" step="any"><span class="u"></span></div>
       <div class="sz"><label>Spine width (average)</label><input type="number" id="spw" step="any"><span class="u"></span></div>
@@ -95,6 +106,7 @@
           <label><input type="checkbox" id="hiPatch"> Highlight current patch</label>
           <label><input type="checkbox" id="hiSpine"> Highlight spine</label>
           <label><input type="checkbox" id="hiRivet"> Highlight rivet points</label>
+          <label><input type="checkbox" id="allPatches"> Colour every patch differently</label>
           <label><input type="checkbox" id="onlySection"> Only the current patch</label>
         </div>
         <div class="note" id="redNote" style="margin-top:6px"></div><div class="row" style="margin-top:8px"><button id="focus">Zoom to section</button><button id="all">Show everything</button></div>
@@ -167,6 +179,32 @@ function init3d() {
   R = { renderer, scene, camera, controls, group:null, pentMeshes:[], patchMeshes:[], spokeMeshes:[], spineMeshes:[] };
   (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); })();
   window.addEventListener('resize', () => { renderer.setSize(el.clientWidth, el.clientHeight); camera.aspect = el.clientWidth / el.clientHeight; camera.updateProjectionMatrix(); });
+  // hover a node: show its number (the same number the flat drawings use)
+  const tip = document.createElement('div');
+  tip.style.cssText = 'position:absolute;pointer-events:none;display:none;padding:2px 7px;border-radius:5px;background:#111c;color:#fff;font:600 13px sans-serif;border:2px solid #ffb300;transform:translate(10px,-24px);white-space:nowrap';
+  el.appendChild(tip);
+  renderer.domElement.addEventListener('pointermove', e => {
+    const f = S && S.frame; if (!f || !f.vertices) { tip.style.display = 'none'; return; }
+    const rect = renderer.domElement.getBoundingClientRect(), mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    let best = -1, bd = 14, v = new THREE.Vector3(), cam = camera.position;
+    for (let i = 0; i < f.vertices.length; i++) {
+      const P = f.vertices[i]; v.set(P[0], P[1], P[2]);
+      const N = f.normals[i]; if (N && (cam.x - P[0]) * N[0] + (cam.y - P[1]) * N[1] + (cam.z - P[2]) * N[2] < 0) continue;        // far side of the surface
+      v.project(camera); if (v.z > 1) continue;
+      const d = Math.hypot((v.x * 0.5 + 0.5) * rect.width - mx, (-v.y * 0.5 + 0.5) * rect.height - my);
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) {                                                      // no node close by: is the pointer on a spoke? show its number
+      const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((mx / rect.width) * 2 - 1, -(my / rect.height) * 2 + 1), camera);
+      const hit = ray.intersectObjects((R.spokeMeshes || []).concat(R.patchMeshes || []).filter(x => x.visible))[0];
+      const u = hit && hit.object.userData, sid = hit ? (u.sp ? u.sp[hit.face.a] : u.sid) : 0;
+      if (!sid) { tip.style.display = 'none'; return; }
+      tip.textContent = 'S' + sid; tip.style.left = mx + 'px'; tip.style.top = my + 'px'; tip.style.display = 'block'; return;
+    }
+    v.set(...f.vertices[best]).project(camera);
+    tip.textContent = 'n' + best; tip.style.left = ((v.x * 0.5 + 0.5) * rect.width) + 'px'; tip.style.top = ((-v.y * 0.5 + 0.5) * rect.height) + 'px'; tip.style.display = 'block';
+  });
+  renderer.domElement.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
   let down = null;
   renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
   renderer.domElement.addEventListener('pointerup', e => {
@@ -174,11 +212,11 @@ function init3d() {
     const rect = renderer.domElement.getBoundingClientRect();
     const m = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster(); ray.setFromCamera(m, camera);
-    const hit = ray.intersectObjects(R.patchMeshes.concat(R.pentMeshes).filter(x => x.visible))[0];
-    if (hit) { const u = hit.object.userData; if (u.patch !== undefined) { const id = u.pid[hit.face.a]; if (id >= 0) selectPent(id); else selectPatchIndex(u.patch); } else if (u.ok) selectPent(u.id); }
+    const hit = ray.intersectObjects(R.patchMeshes.concat(R.pentMeshes, R.spokeMeshes, R.holeMeshes || []).filter(x => x.visible))[0];
+    if (hit) { const u = hit.object.userData; if (u.patch !== undefined) { const id = u.pid[hit.face.a]; if (id >= 0) selectPent(id); else selectPatchIndex(u.patch); } else if (u.hole || u.ok) selectPent(u.id); else if (u.group >= 0) { const pent = u.group >= 1000; const q = (S.patches || []).find(x => pent ? (!x.loose && x.id === u.group - 1000) : (x.loose && x.k === u.group)); if (q) selectPatchIndex(q.id); } }
   });
 }
-const COL = { white:0xf2f2f2, patch:0xb7c4ce, plateSel:0xe0752b, spine:0xb79ad6, rivet:0xd93025 };
+const COL = { hole:0xb5ff2a, white:0xf2f2f2, patch:0x1f8fff, plateSel:0xff8a1f, spine:0xb79ad6, rivet:0xd93025 };
 function basis(ex, n) { const ez = n.clone().normalize(); const e1 = ex.clone().sub(ez.clone().multiplyScalar(ex.dot(ez))).normalize(); return [e1, new THREE.Vector3().crossVectors(ez, e1), ez]; }
 // Each spoke is one solid (strip + both tips), laid straight between its nodes (spokes may flex and twist but not stretch).
 // Everything comes from the server (mesh3d.py); this only draws it.
@@ -199,10 +237,12 @@ async function build3d() {
   if (token !== S.t3 || m.error) return;
   if (R.group) R.scene.remove(R.group);
   const g = new THREE.Group(); R.group = g; R.pentMeshes = []; R.spokeMeshes = []; R.spineMeshes = []; R.patchMeshes = [];
-  m.patches.forEach((p, i) => { const mesh = meshOf(p); mesh.userData = { patch:i, pid:p.pid, red:p.red, plates:p.plates }; g.add(mesh); R.patchMeshes.push(mesh); });
+  m.patches.forEach((p, i) => { const mesh = meshOf(p); Object.assign(mesh.material, { polygonOffset:true, polygonOffsetFactor:-4, polygonOffsetUnits:-4 }); mesh.userData = { patch:i, pid:p.pid, sp:p.sp, red:p.red, plates:p.plates }; g.add(mesh); R.patchMeshes.push(mesh); });
   m.spokes.forEach(s => { const mesh = meshOf(s); mesh.userData = s; g.add(mesh); R.spokeMeshes.push(mesh); });
   f.plates.forEach(p => { const pm = m.plates[String(p.id)]; if (!pm) return; const mesh = meshOf(pm); mesh.userData = { id:p.id, ok:p.ok }; g.add(mesh); R.pentMeshes.push(mesh); });
-  if (m.spine) { const mesh = meshOf(m.spine); g.add(mesh); R.spineMeshes.push(mesh); }
+  R.holeMeshes = [];
+  (m.holes || []).forEach(h => { const mesh = new THREE.Mesh(meshOf(h).geometry, new THREE.MeshBasicMaterial({ color:COL.hole, side:THREE.DoubleSide, polygonOffset:true, polygonOffsetFactor:-6, polygonOffsetUnits:-6 })); mesh.userData = { hole:true, id:h.id }; g.add(mesh); R.holeMeshes.push(mesh); });
+  if (m.spine) { const mesh = meshOf(m.spine); Object.assign(mesh.material, { polygonOffset:true, polygonOffsetFactor:-3, polygonOffsetUnits:-3 }); g.add(mesh); R.spineMeshes.push(mesh); }
   // rivet points: a disc at every place spokes meet and must be joined, lifted a little off the outside of the surface
   R.rivets = null;
   if (m.rivets && m.rivets.length) {
@@ -219,16 +259,28 @@ async function build3d() {
   if (!R.box) { R.box = new THREE.Box3().setFromPoints(f.vertices.map(v => new THREE.Vector3(...v))); showAll(); }
   colour3d();
 }
-function paintPatch(mesh, sel) {
-  const a = mesh.geometry.attributes.color, pid = mesh.userData.pid, cp = new THREE.Color(sel ? COL.plateSel : COL.white), ca = new THREE.Color(sel ? COL.patch : COL.white);
+const PALETTE = [0xe6194b, 0x3cb44b, 0x4363d8, 0xf58231, 0x911eb4, 0x00a6b8, 0xd2308f, 0x9aaa00, 0x8d5a2b, 0x008080, 0xe0a800, 0x6a4fb3];
+function paintPatch(mesh, sel, own) {
+  const a = mesh.geometry.attributes.color, pid = mesh.userData.pid;
+  const cp = new THREE.Color(sel ? COL.plateSel : own !== undefined ? own : COL.white).multiplyScalar(sel || own === undefined ? 1 : 0.7), ca = new THREE.Color(sel ? COL.patch : own !== undefined ? own : COL.white);
   for (let i = 0; i < a.count; i++) { const c = pid[i] >= 0 ? cp : ca; a.setXYZ(i, c.r, c.g, c.b); }
   a.needsUpdate = true;
 }
 function colour3d() {
   if (!R || !R.group) return;
   const only = $('onlySection').checked && S.P, hp = $('hiPatch').checked, hs = $('hiSpine').checked, hr = $('hiRivet').checked;
-  R.patchMeshes.forEach(mm => { const sel = mm.userData.patch === S.patchId; paintPatch(mm, sel && hp); mm.visible = !only || sel; });
-  R.spokeMeshes.forEach(mesh => { paint(mesh, COL.white); mesh.visible = !only; });
+  const ap = $('allPatches').checked;
+  R.patchMeshes.forEach(mm => { const sel = mm.userData.patch === S.patchId; paintPatch(mm, sel && hp, ap ? PALETTE[mm.userData.patch % PALETTE.length] : undefined); mm.visible = !only || sel; });          // the highlighted patch is drawn bright in place of its white pieces; everything else stays as it was
+  const nP = (S.patches || []).filter(p => !p.loose).length, selLoose = (S.patches || []).find(p => p.loose && p.id === S.patchId);
+  R.spokeMeshes.forEach(mesh => {
+    const g = mesh.userData.group, pent = g >= 1000, idx = pent ? g - 1000 : g;                    // 1000 + n: spokes hung on pentagon patch n; otherwise loose patch k
+    const mine = g >= 0 && (pent ? idx === S.patchId : (selLoose && selLoose.k === g));
+    paint(mesh, g >= 0 && ap ? PALETTE[(pent ? idx : nP + idx) % PALETTE.length] : (mine && hp ? COL.patch : COL.white));
+    mesh.visible = !only || mine;
+  });
+  const glow = (mm, on) => { mm.material.emissive.setHex(on ? 0x553311 : 0x000000); };
+  R.patchMeshes.forEach(mm => glow(mm, mm.userData.patch === S.patchId));
+  R.spokeMeshes.forEach(mm => { const g = mm.userData.group, pent = g >= 1000; glow(mm, g >= 0 && (pent ? g - 1000 === S.patchId : !!(selLoose && selLoose.k === g))); });
   R.pentMeshes.forEach(mm => { paint(mm, COL.white); mm.visible = !only; });
   R.spineMeshes.forEach(mm => { paint(mm, hs ? COL.spine : COL.white); mm.visible = !only; });
   if (R.rivets) R.rivets.visible = hr;
@@ -255,9 +307,9 @@ const setv = (id, inches) => { $(id).value = +(inches * unit()).toFixed(unit() =
 const showUnits = () => { document.querySelectorAll('.sz .u').forEach(e => e.textContent = $('units').value); IDS.forEach(id => { $(id).step = unit() === 1 ? 0.0625 : 0.5; }); };
 const opts = () => ({ spoke_width:num('sw'), tip:Math.max(num('td'), num('sw')), radius:num('tr'), rivet_hole:num('rh'), clearance:num('cl'), pd:num('pd'), po:num('po'), spine:num('spw') });
 const sizeQs = () => { const o = opts(); return `w=${o.spoke_width}&d=${o.tip}&f=${o.radius}&hole=${o.rivet_hole}`; };
-const baseQs = () => { const o = opts(); return `layout=${encodeURIComponent(S.layout)}&pd=${o.pd}&po=${o.po}&spine=${o.spine}&pc=${$('pc').value || 25}&mp=${$('mp').value || 5}&${sizeQs()}`; };
-const pentNote = () => { const o = opts(), Rc = o.pd / 2 + o.po, side = 2 * Rc * Math.sin(Math.PI / 5), u = $('units').value, k = unit();
-  $('pentNote').textContent = `Pentagon corners lie on a circle ${fmt(2 * Rc * k, 1)} ${u} across. Pentagon side and spoke spacing ${fmt(side * k, 1)} ${u}. Radius where spokes meet a pentagon: at most ${fmt(Math.min(o.radius, o.pd / 3) * k, 1)} ${u}.`; };
+const baseQs = () => { const o = opts(); return `layout=${encodeURIComponent(S.layout)}&pd=${o.pd}&po=${o.po}&spine=${o.spine}&pc=${$('pc').value || 40}&mp=${$('mp').value || 5}&${sizeQs()}`; };
+const pentNote = () => { const o = opts(), Rc = o.pd / 2 + o.po, side = 2 * Rc * Math.tan(Math.PI / 5), u = $('units').value, k = unit();
+  $('pentNote').textContent = `The pentagon's sides are tangent to a circle ${fmt(2 * Rc * k, 1)} ${u} across. Pentagon side and spoke spacing ${fmt(side * k, 1)} ${u}. Radius where spokes meet a pentagon: at most ${fmt(Math.min(o.radius, o.pd / 3) * k, 1)} ${u}.`; };
 async function loadLayouts(pick) {
   const d = await j('/api/layouts');
   $('layout').innerHTML = d.layouts.map(l => `<option value="${l.id}">${l.label}</option>`).join('');
@@ -292,8 +344,9 @@ async function loadSized() {
   const pl = await j('/api/patches?' + baseQs());
   if (token !== S.token) return;
   S.patches = pl.patches || [];
-  $('pent').innerHTML = S.patches.map(p => `<option value="${p.id}">Patch ${p.id + 1}: ${p.parts} part${p.parts === 1 ? '' : 's'}</option>`).join('');
-  const keep = S.patches.find(p => p.plates.includes(S.pent)) || S.patches[0];
+  S.loosePatchCount = S.patches.filter(p => p.loose).length;
+  $('pent').innerHTML = S.patches.map(p => p.loose ? `<option value="${p.id}">Loose patch ${p.k + 1}: ${p.n_spokes} spokes</option>` : `<option value="${p.id}">Patch ${p.id + 1}: ${p.parts} part${p.parts === 1 ? '' : 's'}</option>`).join('');
+  const keep = S.patches.find(p => !p.loose && p.plates.includes(S.pent)) || S.patches[0];
   if (keep) { S.patchId = keep.id; $('pent').value = keep.id; await loadPatch(!S.zoomed); S.zoomed = true; }
   else { S.P = null; $('flat').innerHTML = '<div class="note">No pentagon is far enough from the ends and the spine to make a patch.</div>'; $('stats').innerHTML = ''; S.patch = null; S.patchPlates = []; colour3d(); }
   const f = S.frame;
@@ -307,7 +360,8 @@ async function loadSized() {
   drawLoose(o);
 }
 async function drawLoose(o) {
-  const Lz = S.looseL || [], Ed = S.frame.edge_d || [], R = Math.max(num('td'), num('sw')) / 2;
+  let Lz = (S.looseL || []).slice(), Ed = (S.frame.edge_d || []).slice(); const R = Math.max(num('td'), num('sw')) / 2;
+  (S.patches || []).filter(p => p.loose || p.n_extra).forEach(p => { Lz.splice(0, p.n_loose); p.own_d.forEach(d => { const i = Ed.findIndex(x => Math.abs(x - d) < 0.002); if (i >= 0) Ed.splice(i, 1); }); });
   $('looseCard').style.display = (Lz.length || Ed.length) ? '' : 'none'; if (!Lz.length && !Ed.length) return;
   const m = Lz.length ? Lz.reduce((a, b) => a + b, 0) / Lz.length : 0, el = Ed.map(d => +(d + R).toFixed(3));
   const lengths = (Lz.length ? [m.toFixed(3)] : []).concat(el);
@@ -316,13 +370,13 @@ async function drawLoose(o) {
   S.looseItems = items;
   const sh = PatchDraw.looseSheet(items, opts(), false); S.looseSheet = sh;
   setSvg($('loose'), sh.svg);
-  $('looseNote').textContent = `${Lz.length} loose spokes, all about ${fmt(m)} in long (${Lz.length ? fmt(Math.min(...Lz)) : 0} to ${Lz.length ? fmt(Math.max(...Lz)) : 0}), plus ${Ed.length} edge spokes that run from a node to the spine (each its own length, ${Ed.length ? fmt(Math.min(...el)) + ' to ' + fmt(Math.max(...el)) : '-'} in). About ${sh.sheets} sheet${sh.sheets === 1 ? '' : 's'} of 4 x 8 ft in plain rows. Shown: the first sheet.`;
+  $('looseNote').textContent = `${Lz.length} loose spokes, all about ${fmt(m)} in long (${Lz.length ? fmt(Math.min(...Lz)) : 0} to ${Lz.length ? fmt(Math.max(...Lz)) : 0}), plus ${Ed.length} spokes of their own length (edge spokes to the spine, and braces that break up big windows; ${Ed.length ? fmt(Math.min(...el)) + ' to ' + fmt(Math.max(...el)) : '-'} in). About ${sh.sheets} sheet${sh.sheets === 1 ? '' : 's'} of 4 x 8 ft in plain rows. Shown: the first sheet.`;
 }
 async function loadPatch(zoom) {
   const p = S.patches.find(x => x.id === S.patchId); if (!p) return;
-  const P = await j('/api/patch?' + baseQs() + '&pent=' + p.plates[0]);
+  const P = await j('/api/patch?' + baseQs() + (p.loose ? '&lp=' + p.k : '&pent=' + p.plates[0]));
   if (P.error) { $('flat').innerHTML = `<div class="bad">${P.error}</div>`; return; }
-  S.P = P; S.pent = p.plates[0]; S.patchPlates = p.plates; render(); if (zoom) zoomPatch();
+  S.P = P; if (!p.loose) S.pent = p.plates[0]; S.patchPlates = p.plates; render(); if (zoom) zoomPatch();
 }
 function render() {
   if (!S.P) return;
@@ -330,8 +384,9 @@ function render() {
   S.patch = { vertices:P.vertices, spokes:P.spokes, cuts:[] };
   setSvg($('flat'), PatchDraw.patchSvg(P, o, false));
   const arms = P.parts.flatMap(x => x.arms), tilts = arms.map(a => Math.abs(a.tilt));
-  $('stats').innerHTML = [['Parts in this patch', P.parts.length], ['Arms', arms.length], ['Fold angles', arms.length ? fmt(Math.min(...tilts), 0) + ' to ' + fmt(Math.max(...tilts), 0) + ' degrees' : '-'],
-    ['Loose spokes rivet here', P.ends.filter(e => !e.spine).length], ['Spine spokes rivet here', P.ends.filter(e => e.spine).length], ['Patch size', fmt(sz.w, 1) + ' x ' + fmt(sz.h, 1) + ' in']]
+  if (P.loose) $('stats').innerHTML = [['Spokes in this patch', P.n_spokes], ['Rivet holes', P.ends.length], ['Patch size', fmt(sz.w, 1) + ' x ' + fmt(sz.h, 1) + ' in']].map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('');
+  else $('stats').innerHTML = [['Parts in this patch', P.parts.length], ['Arms', arms.length], ['Fold angles', arms.length ? fmt(Math.min(...tilts), 0) + ' to ' + fmt(Math.max(...tilts), 0) + ' degrees' : '-'],
+    ['Spokes added to this patch', P.n_extra || 0], ['Rivet holes (open ends)', new Set(P.ends.map(e => Math.round(e.xy[0] * 4) + ',' + Math.round(e.xy[1] * 4))).size], ['Of those, to the spine', new Set(P.ends.filter(e => e.spine).map(e => Math.round(e.xy[0] * 4) + ',' + Math.round(e.xy[1] * 4))).size], ['Patch size', fmt(sz.w, 1) + ' x ' + fmt(sz.h, 1) + ' in']]
     .map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('');
   $('fit').innerHTML = (sz.fits ? 'Fits a 4 x 8 ft sheet' : '<span class="bad">Does not fit a 4 x 8 ft sheet</span>') + ` (smallest box ${fmt(sz.w, 1)} x ${fmt(sz.h, 1)} in). Each part is grown into the patch only if it does not overlap and the patch still fits the sheet.`;
   colour3d();
@@ -345,7 +400,7 @@ $('pent').onchange = () => { S.patchId = Number($('pent').value); loadPatch(true
 const step = d => { const n = (S.patches || []).length; if (n) { S.patchId = ((S.patchId || 0) + d + n) % n; $('pent').value = S.patchId; loadPatch(true); } };
 $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
 const clampTip = () => { if (num('td') < num('sw')) setv('td', num('sw')); $('td').min = $('sw').value; };
-const values = () => { const v = { layout:S.layout, units:$('units').value, pc:+$('pc').value || 25, mp:+$('mp').value || 5 }; IDS.forEach(id => v[id] = +num(id).toFixed(5)); return v; };
+const values = () => { const v = { layout:S.layout, units:$('units').value, pc:+$('pc').value || 40, mp:+$('mp').value || 5 }; IDS.forEach(id => v[id] = +num(id).toFixed(5)); return v; };
 const snap = () => JSON.stringify(values());
 function updateDirty() {
   const need = S.applied != null && snap() !== S.applied;
@@ -356,7 +411,7 @@ function updateDirty() {
 IDS.forEach(id => { $(id).oninput = () => { store.set(id + '5', num(id)); updateDirty(); }; });
 $('units').onchange = () => { const cur = {}; IDS.forEach(id => cur[id] = num(id)); store.set('units5', $('units').value); showUnits(); IDS.forEach(id => setv(id, cur[id])); updateDirty(); };
 $('sw').addEventListener('change', () => { clampTip(); updateDirty(); }); $('td').addEventListener('change', () => { clampTip(); updateDirty(); });
-['pc', 'mp'].forEach(id => $(id).oninput = () => { store.set(id + '5', $(id).value); updateDirty(); });
+['pc', 'mp'].forEach(id => $(id).oninput = () => { store.set((id === 'pc' ? 'pn' : id) + '5', $(id).value); updateDirty(); });
 $('rebuild').onclick = async () => {
   clampTip(); S.building = true; $('rebuild').disabled = true; updateDirty();
   S.zoomed = false; if (R) R.box = null;
@@ -366,8 +421,11 @@ $('rebuild').onclick = async () => {
 async function loadConfigs(pick) {
   const d = await j('/api/configs'); S.configs = d.configs || {};
   const names = Object.keys(S.configs).sort();
-  $('cfgList').innerHTML = names.length ? names.map(n => `<option>${n.replace(/</g, '&lt;')}</option>`).join('') : '<option value="">(none saved yet)</option>';
-  if (pick) $('cfgList').value = pick;
+  $('cfgList').innerHTML = names.map(n => `<option>${n.replace(/</g, '&lt;')}</option>`).join('');
+  $('cfgList').insertAdjacentHTML('afterbegin', '<option value="">Load a snapshot...</option>');
+  $('cfgList').value = '';
+  $('cfgDel').style.display = 'none';
+  if (pick) { $('cfgList').value = pick; $('cfgDel').style.display = 'inline'; }
 }
 $('cfgSave').onclick = async () => {
   const name = $('cfgName').value.trim(); if (!name) { $('cfgNote').textContent = 'Type a name first.'; return; }
@@ -376,23 +434,31 @@ $('cfgSave').onclick = async () => {
   $('cfgNote').textContent = r.error || `Saved "${name}" (the values shown now${S.applied != null && snap() !== S.applied ? ', including changes not rebuilt yet' : ''}).`;
   await loadConfigs(name);
 };
-$('cfgLoad').onclick = async () => {
+$('cfgList').onchange = async () => {
+  $('cfgDel').style.display = $('cfgList').value ? 'inline' : 'none';
+  if ($('cfgList').value) await loadSel();
+};
+const loadSel = async () => {
   const name = $('cfgList').value, c = (S.configs || {})[name]; if (!c) return;
   $('units').value = c.units || 'mm'; showUnits(); IDS.forEach(id => { if (c[id] !== undefined) setv(id, c[id]); });
-  $('pc').value = c.pc ?? 25; $('mp').value = c.mp ?? 5; clampTip();
+  $('pc').value = c.pc ?? 40; $('mp').value = c.mp ?? 5; clampTip();
   const lay = [...$('layout').options].some(o => o.value === c.layout);
   if (lay) { $('layout').value = c.layout; S.layout = c.layout; } else $('cfgNote').textContent = `The shape "${c.layout}" is not in the list any more; loaded the sizes only.`;
   if (lay) $('cfgNote').textContent = `Loaded "${name}".`;
   $('cfgName').value = name;
   $('rebuild').disabled = false; await $('rebuild').onclick();
 };
-$('cfgDel').onclick = async () => {
+$('resetVals').onclick = async e => {
+  e.preventDefault(); $('units').value = 'mm'; showUnits(); IDS.forEach(id => setv(id, DEF[id])); $('pc').value = 40; $('mp').value = 5; clampTip(); updateDirty();
+};
+$('cfgDel').onclick = async e => {
+  e.preventDefault();
   const name = $('cfgList').value; if (!name || !confirm(`Delete the saved setup "${name}"?`)) return;
   await j('/api/configs/delete?name=' + encodeURIComponent(name), { method:'POST', body:'{}' });
   $('cfgNote').textContent = `Deleted "${name}".`; await loadConfigs();
 };
 $('onlySection').onchange = () => { colour3d(); if ($('onlySection').checked) zoomPatch(); };
-['hiPatch', 'hiSpine', 'hiRivet'].forEach(id => $(id).onchange = colour3d);
+['hiPatch', 'hiSpine', 'hiRivet', 'allPatches'].forEach(id => $(id).onchange = colour3d);
 $('focus').onclick = zoomPatch; $('all').onclick = showAll;
 const save = (text, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type:'image/svg+xml' })); a.download = name; a.click(); };
 $('dl').onclick = () => { if (S.P) save(PatchDraw.patchSvg(S.P, opts(), true), `patch-${S.layout}-${(S.patchId || 0) + 1}.svg`); };
@@ -411,7 +477,7 @@ $('stepFile').onchange = async () => {
 };
 $('units').value = store.get('units5', 'mm');
 IDS.forEach(id => { const v = store.get(id + '5', null); $(id).dataset.inch = v === null ? DEF[id] : v; });
-showUnits(); IDS.forEach(id => setv(id, parseFloat($(id).dataset.inch))); $('pc').value = store.get('pc5', 25); $('mp').value = store.get('mp5', 5); clampTip(); pentNote();
+showUnits(); IDS.forEach(id => setv(id, parseFloat($(id).dataset.inch))); $('pc').value = store.get('pn5', 40); $('mp').value = store.get('mp5', 5); clampTip(); pentNote();
 loadConfigs();
 loadLayouts().then(() => { S.applied = snap(); updateDirty(); });
 

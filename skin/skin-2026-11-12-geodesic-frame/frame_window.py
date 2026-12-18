@@ -39,6 +39,17 @@ def wait_until_up(url, seconds=60):
     return False
 
 
+def set_icon():
+    """Dock icon while the window is open (the app's own icon is set by install-app.sh)."""
+    try:
+        from AppKit import NSApplication, NSImage
+        img = NSImage.alloc().initWithContentsOfFile_(os.path.join(os.path.dirname(os.path.abspath(__file__)), "app-icon", "icon.png"))
+        if img is not None:
+            NSApplication.sharedApplication().setApplicationIconImage_(img)
+    except Exception:
+        pass
+
+
 def main():
     port = free_port()
     env = dict(os.environ, FRAME_NO_BROWSER="1", FRAME_TOOL_PORT=str(port))
@@ -57,7 +68,7 @@ def main():
         if not wait_until_up(url):
             sys.exit("The tool did not start. Please tell Claude.")
         webview.create_window("Coral Frame Tool", url, width=1400, height=900, min_size=(900, 600))
-        webview.start()
+        webview.start(set_icon)
     finally:
         box["closing"] = True
         box["server"].terminate()

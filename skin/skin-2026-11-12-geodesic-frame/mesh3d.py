@@ -19,6 +19,17 @@ import geom
 from frame import newell
 
 T = 0.14                  # thickness drawn for the plastic, inches
+BEND = 0.7                # how far a spoke follows the curve of the surface between its two nodes (0 = straight chord, 1 = lies fully on the surface)
+SURF = None               # the surface (set by build), used to curve the spokes
+
+
+def bend(P):
+    """Pull points of a straight spoke toward the surface, so the spoke curves with it (Remy: spokes can curve, so the ends of open spokes
+    lie almost flat on each other once closed)."""
+    P = np.asarray(P, float)
+    if SURF is None or not len(P):
+        return P
+    return P + BEND * (SURF.snap(P) - P)
 
 
 def tri_mesh(poly):
@@ -45,17 +56,18 @@ def spoke_ribbon(fr, a, b, w, D, f, ends, red_tip, B_override=None):
     u = d / L
     V2, F = tri_mesh(geom.spoke_shape((0.0, 0.0), (L, 0.0), w, D, f, ends=ends))
     nA, nB = fr.vnorm[a], fr.vnorm[b]
-    P, red = [], []
+    P, red, off = [], [], []
     R = geom.tip_radius(w, D)
     for i, (x, y) in enumerate(V2):
         tau = min(max(x / L, 0.0), 1.0)
         n = (1 - tau) * nA + tau * nB
         n = n - u * float(np.dot(n, u))
         n /= np.linalg.norm(n) or 1.0
-        P.append(A + u * x + np.cross(n, u) * y + n * T / 2)
+        P.append(A + u * x + np.cross(n, u) * y)
+        off.append(n * T / 2)
         if red_tip and ends[1] and math.hypot(x - L, y) <= R + 1e-3:
             red.append(i)
-    return dict(v=_r(P), t=[k for tri in F for k in tri], red=red)
+    return dict(v=_r(bend(P) + np.array(off)), t=[k for tri in F for k in tri], red=red)
 
 
 def tessellate(poly, spacing=0.4):
@@ -87,7 +99,7 @@ def patch_mesh(fr, pt, patch, w, D, f, hole):
     part it belongs to. Plates stay flat; each arm is a straight strip between its two nodes, twisting with the surface."""
     from patches import _rot
     T, order = patch["T"], patch["order"]
-    body = pt.body_shape(patch)
+    body = pt.body_shape(patch, extras=False)
     holes = [Point(*np.mean([pt.pos(p, T, v) for v in pt.local(p)["plate"]], axis=0)).buffer(hole / 2.0, 32) for p in order]
     body = body.difference(unary_union(holes))
     # pieces: plates and arms
@@ -98,15 +110,17 @@ def patch_mesh(fr, pt, patch, w, D, f, hole):
         rot, t = T[p]
         flat = [pt.pos(p, T, v) for v in L["plate"]]
         plates.append(dict(id=p, poly=geom.plate_shape([tuple(x) for x in flat]), R=_rot(rot), t=t, o=o, n=n, e1=e1, e2=e2))
-        for a in L["arms"]:
-            A, B = pt.pos(p, T, a["corner"]), pt.pos(p, T, a["far"])
-            arms.append(dict(a=A, b=B, A3=fr.V[a["corner"]], B3=fr.V[a["far"]], nA=fr.vnorm[a["corner"]], nB=fr.vnorm[a["far"]],
-                             tip=a["far"], corner=a["corner"]))
-    Vout, Fout, pid, red = [], [], [], []
+        for a in pt.arm_list(p, patch):
+            if a["stub"]:
+                continue
+            arms.append(dict(sid=pt.sid.get(a["spoke"], 0), a=a["a"], b=a["b"], A3=a["A3"], B3=a["B3"], nA=a["nA"], nB=a["nB"], tip=a["far"], corner=a["corner"], half=a["nored"]))
+    Vout, Fout, pid, red, spid = [], [], [], [], []
     R = geom.tip_radius(w, D)
     red_centres = []
     for arm in arms:
         far = arm["tip"]
+        if arm["half"]:
+            continue
         into = any(far in pt.local(q)["plate"] for q in order) and any(np.linalg.norm(pt.pos(q, T, far) - arm["b"]) < 0.05 for q in order if far in pt.local(q)["plate"])
         if not into and any(x != arm["corner"] and frozenset((far, x)) not in {frozenset(e) for q in fr.part["plates"] for e in zip(fr.polys[q], fr.polys[q][1:] + fr.polys[q][:1])} for x in fr.adj[far]):
             red_centres.append(arm["b"])
@@ -129,7 +143,7 @@ def patch_mesh(fr, pt, patch, w, D, f, hole):
             d = np.maximum(d, 0.0) + 2e-3                     # a plate wins a tie
             better = d < best - 1e-9
             best = np.where(better, d, best); piece = np.where(better, len(plates) + j, piece)
-        P3 = np.zeros((len(P), 3)); ids = np.full(len(P), -1)
+        P3 = np.zeros((len(P), 3)); ids = np.full(len(P), -1); sps = np.zeros(len(P), int)
         for k, pl in enumerate(plates):
             sel = piece == k
             if sel.any():
@@ -147,12 +161,13 @@ def patch_mesh(fr, pt, patch, w, D, f, hole):
             tau = np.clip(s / Ln, 0, 1)[:, None]
             nn = (1 - tau) * arm["nA"] + tau * arm["nB"]
             nn = nn - np.outer(nn @ u3, u3); nn /= np.linalg.norm(nn, axis=1)[:, None]
-            P3[sel] = arm["A3"] + np.outer(s, u3) + np.cross(nn, u3) * tt[:, None] + nn * T_ / 2
+            sps[sel] = arm["sid"]
+            P3[sel] = bend(arm["A3"] + np.outer(s, u3) + np.cross(nn, u3) * tt[:, None]) + nn * T_ / 2
         base = len(Vout)
-        Vout += P3.tolist(); pid += ids.tolist(); Fout += [[base + i for i in tri] for tri in F]
+        Vout += P3.tolist(); pid += ids.tolist(); spid += sps.tolist(); Fout += [[base + i for i in tri] for tri in F]
         for c in red_centres:
             red += [base + int(i) for i in np.where(np.linalg.norm(P - c, axis=1) <= R + 0.02)[0]]
-    return dict(v=_r(Vout), t=[k for tri in Fout for k in tri], pid=pid, red=red, plates=order)
+    return dict(v=_r(Vout), t=[k for tri in Fout for k in tri], pid=pid, sp=spid, red=red, plates=order)
 
 
 T_ = T
@@ -184,7 +199,10 @@ def plate_body(fr, p, w, D, f, hole):
     return dict(v=_r(P), t=[k for tri in F for k in tri])
 
 
-def build(fr, curve, w, D, f, hole, pt=None, res=()):
+def build(fr, curve, w, D, f, hole, pt=None, res=(), surface=None, groups=None):
+    groups = groups or {}
+    global SURF
+    SURF = surface if surface is not None else (curve.surface if curve is not None else None)
     D = max(D, w)
     fp = min(f, hole / 3.0)
     patch_meshes = [patch_mesh(fr, pt, r, w, D, f, hole) for r in res] if pt is not None else []
@@ -195,7 +213,7 @@ def build(fr, curve, w, D, f, hole, pt=None, res=()):
         if s == 5 and not fr.on_spine[p] and p not in in_patch:
             plates[p] = plate_body(fr, p, w, D, fp, hole)
     corners = {v for p in plates for v in fr.polys[p]}
-    plate_sides = {frozenset(e) for p in plates for e in zip(fr.polys[p], fr.polys[p][1:] + fr.polys[p][:1])}
+    plate_sides = {frozenset(e) for p in list(plates) + sorted(in_patch) for e in zip(fr.polys[p], fr.polys[p][1:] + fr.polys[p][:1])}     # sides of pentagons in a patch are part of the patch's own mesh
     arm_owner = {frozenset((v, x)): p for p, arms in fr.arms.items() for v, x in arms}
     spokes = []
     for e, ps in fr.edge_polys.items():
@@ -221,7 +239,7 @@ def build(fr, curve, w, D, f, hole, pt=None, res=()):
                 a, b = b, a
             ends = (False, tip_far)
         rb = spoke_ribbon(fr, a, b, w, D, f, ends, False)
-        rb.update(a=int(a), b=int(b), kind=kind, owner=arm, tip=(bool(ends[1]) if arm is not None else None))
+        rb.update(sid=(pt.sid.get(frozenset((a, b)), 0) if pt is not None else 0), a=int(a), b=int(b), kind=kind, owner=arm, tip=(bool(ends[1]) if arm is not None else None), group=groups.get(frozenset((a, b)), -1))
         spokes.append(rb)
     Rr = geom.tip_radius(w, D)
     for t in fr.layout.get("spine", {}).get("edges", []) if fr.spine else []:             # longer spokes from a node to the spine edge, tip overlapping the spine
@@ -231,7 +249,7 @@ def build(fr, curve, w, D, f, hole, pt=None, res=()):
         if curve is not None:
             Q = curve.surface.snap(Q[None, :])[0]
         rb = spoke_ribbon(fr, n, e, w, D, f, (True, True), False, B_override=Q)
-        rb.update(a=int(n), b=int(e), kind="edge", owner=None, tip=None)
+        rb.update(sid=(pt.sid.get(frozenset((n, e)), 0) if pt is not None else 0), a=int(n), b=int(e), kind="edge", owner=None, tip=None, group=groups.get(frozenset((n, e)), -1))
         spokes.append(rb)
     # rivet points: every node where two or more spokes meet (not a pentagon corner, where a spoke runs straight on into the plate)
     deg = {}
@@ -240,13 +258,30 @@ def build(fr, curve, w, D, f, hole, pt=None, res=()):
             continue
         for v in e_:
             deg[v] = deg.get(v, 0) + 1
-    riv = [dict(p=_r(fr.V[v] + fr.vnorm[v] * (T * 2.2 + 0.06)), n=_r(fr.vnorm[v])) for v, k in deg.items() if k >= 2 and v not in corners and v not in fr.band]
+    all_corners = {v for q in fr.part.get("plates", []) for v in fr.polys[q]}      # a spoke runs straight on into the plate there: no rivet
+    riv = [dict(p=_r(fr.V[v] + fr.vnorm[v] * (T * 2.2 + 0.06)), n=_r(fr.vnorm[v])) for v, k in deg.items() if k >= 2 and v not in all_corners and v not in fr.band]
+    seen = set()
+    for r in res if pt is not None else []:                                          # a pentagon corner whose spoke belongs to another patch or the spine: its round tip is riveted to that spoke's tip
+        for p in r["order"]:
+            for a in pt.arm_list(p, r):
+                if a["stub"] and a["corner"] not in seen:
+                    seen.add(a["corner"])
+                    riv.append(dict(p=_r(a["A3"] + a["nA"] * (T * 2.2 + 0.06)), n=_r(a["nA"])))
     for t in fr.layout.get("spine", {}).get("edges", []) if fr.spine else []:
         e, n = t["edge"], t["node"]
         u = fr.V[e] - fr.V[n]; u = u / np.linalg.norm(u)
         Q = fr.V[e] + u * Rr
         riv.append(dict(p=_r(Q + fr.vnorm[e] * (T * 2.2 + 0.06)), n=_r(fr.vnorm[e])))
-    out = dict(plates={str(p): m for p, m in plates.items()}, spokes=spokes, patches=patch_meshes, rivets=riv, rivet_r=round(Rr * 0.9, 3), T=T)
+    discs = []                                                                         # the polyp holes, filled so they are easy to see (flat, in the plate's plane)
+    for p, sd in enumerate(fr.sides):
+        if sd == 5 and not fr.on_spine[p]:
+            P3 = fr.V[fr.polys[p]]
+            o = P3.mean(0); n = newell(P3)
+            e1 = P3[0] - o; e1 = e1 - n * np.dot(e1, n); e1 /= np.linalg.norm(e1)
+            e2 = np.cross(n, e1)
+            V2, F = tri_mesh(Point(0, 0).buffer(hole / 2.0, 32))
+            discs.append(dict(v=_r([o + e1 * x + e2 * y + n * T * 0.6 for x, y in V2]), t=[k for tri in F for k in tri], id=int(p)))
+    out = dict(holes=discs, plates={str(p): m for p, m in plates.items()}, spokes=spokes, patches=patch_meshes, rivets=riv, rivet_r=round(Rr * 0.9, 3), T=T)
     if fr.spine and curve is not None:
         import spine as SP
         shape, _, _ = geom.spine_shape(fr.spine, w, D, f)
@@ -254,5 +289,5 @@ def build(fr, curve, w, D, f, hole, pt=None, res=()):
         p2 = np.array(pts2)
         P = curve.to3d(p2[:, 0], p2[:, 1])
         n = np.array([curve.n[min(int(np.searchsorted(curve.s, s_)), len(curve.s) - 1)] for s_ in p2[:, 0]])
-        out["spine"] = dict(v=_r(P + n * T * 0.5), t=[k for tri in tris for k in tri])
+        out["spine"] = dict(v=_r(P + n * T * 1.15), t=[k for tri in tris for k in tri])
     return out

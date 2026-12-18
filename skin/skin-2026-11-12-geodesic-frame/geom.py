@@ -119,6 +119,7 @@ def spine_shape(sp, w, D, f):
     for t in sp.get("edges", []):                    # an edge spoke's tip centre lies R inside the spine edge, on the spoke's axis
         holes.append([round(t["sigma"] + t["dir"][0] * R, 3), round(t["u"] + t["dir"][1] * R, 3)])
     shape = blend(unary_union(pieces), f)
+    shape = shape.buffer(-0.3, SEG).buffer(0.3, SEG)          # round off the sharp outside corners as well
     if shape.geom_type != "Polygon":
         shape = max(shape.geoms, key=lambda g: g.area)
     return shape, holes, folds
@@ -127,10 +128,12 @@ def spine_shape(sp, w, D, f):
 def junction_fillers(joints, w, D, f):
     """Where two spokes meet at a node (both tips on the same circle), their straight edges can run into each other inside that
     circle. Then the corner between them is rounded with the radius whose circle is tangent to both straight edges AND to the
-    node circle (Remy's rule), if that is bigger than the ordinary neck radius f. joints = [(node_xy, [unit vectors away from the node])].
-    Returns shapes to add."""
+    node circle (Remy's rule, always, whatever the neck radius f: the size follows the angle between the spokes). Only when the edges would
+    meet inside the node circle; otherwise there is no circle in the way and the ordinary rounding (radius f) applies.
+    joints = [(node_xy, [unit vectors away from the node])]. Returns (shapes to add, wedges): the wedges are the angular gaps handled here,
+    where the ordinary rounding must not add anything."""
     R, h = tip_radius(w, D), w / 2.0
-    out = []
+    out, wedges = [], []
     for n, dirs in joints:
         if len(dirs) < 2:
             continue
@@ -144,8 +147,6 @@ def junction_fillers(joints, w, D, f):
             if R * s - h <= 1e-9:                 # the edges meet outside the circle: the ordinary rounding does it
                 continue
             r = (R * s - h) / (1 - s)
-            if r <= f:
-                continue
             u1, u2 = (math.cos(a1), math.sin(a1)), (math.cos(a2), math.sin(a2))
             bx, by = u1[0] + u2[0], u1[1] + u2[1]
             bl = math.hypot(bx, by) or 1.0
@@ -156,7 +157,9 @@ def junction_fillers(joints, w, D, f):
             T1 = (A[0] + u1[0] * tl, A[1] + u1[1] * tl)
             T2 = (A[0] + u2[0] * tl, A[1] + u2[1] * tl)
             out.append(Polygon([A, T1, c, T2]).difference(Point(c).buffer(r, 48)))
-    return out
+            Lw = 3.0 * (R + r + w)
+            wedges.append(Polygon([n, (n[0] + u1[0] * Lw, n[1] + u1[1] * Lw), (n[0] + bx * Lw * 1.5, n[1] + by * Lw * 1.5), (n[0] + u2[0] * Lw, n[1] + u2[1] * Lw)]))
+    return out, wedges
 
 
 def finish(base, f_open, f_pent, corners, rho, fillers=()):

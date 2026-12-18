@@ -1,39 +1,31 @@
 # Hand-off: the geodesic-frame skin (read this first in a new session)
 
-**Update 2026-11-16 (later): the structure below has changed. Parts are now a pentagon plus its five corner spokes only; the spine is cut into the pattern first (no spoke crosses it; spine spokes are tabs of the spine piece); shapes are named tube and dome; STEP upload exists. See `skin/CLAUDE.md`, "Update 6". Loose spokes are no longer nested in windows; they are cut in bulk.**
+Rewritten 2026-11-18 at the end of a long session. Remy is a mechanical engineer, very good at CAD, new to coding and git. Plain language, no jargon, one recommended path, say what a script does before asking him to run it. He works **locally on his Mac** in the Claude desktop app. Detailed history is in `skin/CLAUDE.md` ("Update 6" to "Update 11"; later rounds are only summarised below). Branch `skin-2026-11-12-geodesic-frame`, last pushed commit `968bcf8`; **everything since is uncommitted** (Remy commits only when he says so). Pull request #7 (this branch into main) is open and **not merged**; ask before merging.
 
-Written 2026-11-16. Remy is a mechanical engineer, very good at CAD, new to coding and git. Explain in plain language, no jargon, one recommended path, and say what a script does before asking him to run it. Remy now wants to work **locally on his Mac**, so everything lives in his repo folder and no cloud link is needed.
+## How Remy runs it
+- He opens the **Coral Frame Tool** app (`~/Applications`, made by `install-app.sh`; it runs `frame_window.py`, which starts `frame_app.py` on a free port from 8790 and restarts it if it dies; the app and Dock icon come from `app-icon/`, drawn by `make_icon.py`). His start-of-session routine is in the repo-root `START-HERE.md`: tell him it in your first message.
+- **Refresh tool** (top right of the thin header) restarts the tool from the files on disk (and pulls from GitHub if safe). After you change code, tell him to press it.
+- To test yourself: run `FRAME_NO_BROWSER=1 FRAME_TOOL_PORT=8796 .venv/bin/python frame_app.py` from this folder, open http://127.0.0.1:8796/ in the browser pane, stop it by its process id. **Never `pkill -f frame_app.py`** (it once killed the copy behind his window). The server reads `frame_page.html` once at start: restart it after editing the page. BSD sed on the Mac needs `sed -i ''`; python edits are safer. No `node`, no `timeout` on this Mac. The browser pane's screenshots can lag a scroll: take a second one.
 
-## The idea in one paragraph
-The skin is a frame of **spokes** (plastic strips, 1.25 in wide, with a half circle at each end, 0.25 in rivet holes). Each pentagon is a solid plate with the polyp hole. A plate plus the spokes attached to it is one flat **part** cut on the CNC router from a 4 x 8 ft corrugated plastic sheet. Every other spoke is a **loose spoke**: a separate piece, riveted at both ends, cut inside a window of the flat part, with a router gap (default 0.125 in) all round. **All loose spokes should be one length.** Spoke length is measured between the centres of the two end half circles.
+## What the tool does now
+- **Shapes** in `shapes/` (`tube.obj` with the spine curve as `# spine x y z` lines; `dome.stl`) or an uploaded STEP (`step_curve.py`, only tested on generated files).
+- **Sizing** (Sizing tile, units mm default): polyp hole (100 mm), **pentagon offset = gap between the hole and the pentagon's SIDES** (pentagon is drawn around a circle of hole + 2 x offset; `frame_app.pent_size`; hex57 gets `--edge side --hole-diameter --hole-rim offset`), **number of pentagons (approx.)**, default 40 (converted to a coverage for hex57; one correction run if the count is >8 % off; `ensure_raw`), spine width, spoke width, tip diameter (>= width), transition radius, rivet hole (0.25 in), router gap. Layout cache `cache/<shape>/v2-h..-o..-n..-s../raw.json` (the `v2` matters: older folders used the wrong pentagon size and are ignored).
+- **Build chain** (`build_smile.build`): drop extension rows, cut by the spine (`clip_spine`), partition, equalise (`round_w=0.3, tree_w=0.15`: loose spokes ~0.8 % spread, windows rounder), `split_big` adds **brace spokes** across big/oddly shaped windows (own lengths), re-equalise.
+- **Pieces** (rules, not one-offs; Remy wants them to hold on any surface): (1) **pentagon patches** (`patches.py`): plate + arms, up to "most pentagons in a patch"; corners owned by another piece get a round **stub** tip with a rivet hole; `_merge_tips` makes arm tips of one node coincide. (2) **Free spokes** (loose, brace, edge) hang on the open arm tips and on plate corners that have no arm (`LoosePatcher.anchors`, `extend`, `_grow`; hinge-angle rule, overlap + 4x8 ft checks; **two ends of one flat piece may never overlap** (it could not be cut): everything except the joint a spoke starts from keeps a 0.06 in gap, so a spoke whose far end would land on an end already in the same piece is not hung there; Remy, 2026-11-18). (3) leftovers form **loose patches** (`all`). (4) **`regroup`: no piece under `MIN_PIECE` = 10 spokes**: small loose patches are taken apart; their spokes hang on whichever neighbour has room (several neighbours may each take one = splitting at a shared node); what is left is re-laid in pairs (`merge_smalls`, tries several first spokes, keeps the move when the shortfall shrinks), then grows by borrowing whole sub-branches from neighbours (pentagon patches freely, loose patches only down to 10). Best effort: a piece under 10 can remain if nothing fits. (5) the spine piece. `frame_app.patcher` tries hang-caps 10/16/24/none and keeps the run with fewest pieces under 10 / singles, then the **fewest connections** (`LoosePatcher.connections`: Remy's count = open spoke ends; an end landing on a corner or end of the same piece is free; a stub corner counts 0; each spine tip 1). Set `FRAME_DEBUG=1` to print the scores.
+- **Spine:** a node already tied to the spine by a short spoke gets no long edge spoke, and at most one long spoke per node (`spine.py`). Edge-spoke ends on the spine are labelled with their spine node (`n335`).
+- **Radial guideline** (`equalize.py`, `radial_w`, `build_smile.RADIAL_W`=0.25, env `FRAME_RADIAL_W`): a spoke leaving a pentagon corner is pulled to run along centre -> corner. Soft: mean off-radial 20 -> 18 deg, worst 61 -> 32 deg, loose spread 0.7 -> 0.9 %.
+- **Drawing** (`patch_draw.js`): rivet holes at every open spoke end; node labels `n<number>` beside each rivet hole only (a node = anywhere a rivet goes); spoke labels `S<number>` along each spoke; bend lines (incircle rule on pentagon spokes). Joints: pentagon joins radius min(f, hole/3); where two spokes meet at a node and the tip circle is bigger than the width, the corner is ONE radius tangent to both edges and the tip circle (`geom.junction_fillers`, always, size follows the angle).
+- **3D** (`mesh3d.py`, page): white; boxes: highlight current patch (bright orange plates/blue arms, drawn in front), highlight spine, highlight rivet points (only where open spokes meet, plus stubs), **colour every patch differently** (loose patches and attached loose spokes too, singles stay white), only the current patch. Spokes follow the surface curve (`BEND=0.7`, snap to surface). Spine drawn above the spokes (so edge-spoke tips are hidden under it). **Hover a node: `n123`; hover a spoke: `S45`** (same numbers as the flat drawings). Click any skin piece to open its patch; the selected patch glows; polyp holes are filled neon green.
+- Rebuild tile (sticky, dark, styled like Remy's picture): Rebuild (greyed unless something changed), Reset to the starting values, snapshot name + Save, "Load a snapshot..." (saved in `saved_configs.json`, git-ignored; old snapshots store a pentagon PERCENT in `pc`, now read as a count).
 
-## Decisions Remy has made
-- Spokes and ends 1.25 in. Rivet hole 0.25 in. Pentagon plate style A (the plate is the pentagon).
-- Only the loose spokes need to be equal length (they are, within about 1 %).
-- Main test shape: the bent tube stood up as a **smile** (ends curve up, lowest point on the z = 0 plane), with a **4 in spine** along the top line on the inside of the curve. Dome is the secondary shape.
-- Spine version **B** (layout built around the spine, so almost no pentagon is lost) with a **live edge**: the outline flows out to every attachment point and eases back to about 4 in between.
-- Not merging into main until he says so. Ignore the "section of 3D shapes" question for now.
+## Open items / ideas
+- Remy has not yet seen the latest round in his window app after the last Refresh; ask what he sees. Zoom/pan on drawings never tried by hand.
+- Some single white spokes still end in a big round tip right at the spine edge where the spine edge recedes (he called these "random extra spokes at the spine"); 24-spoke patches not yet nested on sheets; the extras take 24 spokes per pentagon patch before loose patches grow (singles rose from 9 to ~18).
+- 3D: spokes only approximately flat against each other at open ends (BEND=0.7, ask if more); loose-spoke 3D uses its own neck shape; loose patches are drawn as separate spokes in 3D.
+- Hole 100 mm vs the polyp's 5 in cuff undecided; Fusion import (SVG is the quick route); STEP curve untested on a real Fusion export; patch growth is greedy.
+- `layouts/`, `runs/`, `make_snapshot.py`, `sketch_reading*.py` and the png sketches are unused leftovers.
+- Remy asked to condense context at the end of sessions ("/compact" in the message box; Claude cannot run it).
 
-## What is built (all in `skin/skin-2026-11-12-geodesic-frame/`)
-- `layouts/smile-tube` (main) and `layouts/dome-equal5`; sources in `layouts/_sources/`.
-- `frame.py` (the maths), `partition.py` (which spokes are attached vs loose), `equalize.py` (makes loose spokes one length), `spine.py`, `spine_layout.py`, `build_smile.py` (the chain that makes the smile tube with the spine), `patch_draw.js` (nests loose spokes, checks gaps, draws), `frame_app.py` + `frame_page.html` (the preview page), `make_snapshot.py` (builds `snapshot.html`, the same page as one file).
-- Plain notes and exact rebuild commands are in `skin/CLAUDE.md` (sections "Update 3", "4", "5").
-
-## How Remy runs it on his Mac (no cloud needed)
-**Now (2026-11-16): the Coral Frame Tool app** (`install-app.sh` made it, in ~/Applications): its own window, Refresh tool button, no browser. See `START-HERE.md` at the repo root. The older double-click steps below still work as a fallback.
-
-1. In Finder open the repo folder, then `skin/skin-2026-11-12-geodesic-frame/`.
-2. Double-click `Start Frame Tool.command`. It opens the tool in his browser at http://127.0.0.1:8790/.
-3. One-time setup: the tool needs Python with `numpy`, `scipy`, `matplotlib` and `shapely` (`requirements.txt` in this folder). If double-clicking fails, the session should install them for him and say what it is doing.
-(Or open `snapshot.html` in the browser: the same page with the data baked in, no server needed. Its 3D view needs internet.)
-
-## Open items
-- Pull request #7 (https://github.com/RemyOP-LTL/Inflatable-Coral/pull/7) is open, not merged. Ask Remy before merging.
-- Ports: 8790 is the frame tool. The polyp session also used 8820 for another tool, which is why this tool moved. Proposed ranges (needs a one-line change in the root `CLAUDE.md`, not yet made): skin 8760-8799, polyps 8800-8859, lighting 8860-8879, shared 8880-8899. Working locally in one session removes most of this confusion.
-- Ask whether the spine's live edge has the right amount of pumpiness (can be lumpier or smoother).
-- Next work: make the spine its own flat part with its attached spokes; nest all the loose spokes (one length) on the 4 x 8 ft sheet in bulk; better cells (some are skewed); then get the flat parts into Fusion 360 (SVG import is the quick route). Hole size versus the polyp (5 in cuff) is still undecided.
-
-## Known limits
-- Equal length of the attached spokes is not possible while keeping cells round; some cells are skewed (smallest angle at a node about 50 degrees).
-- Layout building needs `shapely`; the tool does not.
-- Not yet run on a Mac. First thing to do locally: run it and report what breaks.
+## Rules that matter
+- Work on branch names `<area>-<YYYY-MM-DD>-<idea>`; commit only when Remy says so; at the end of a session remind him about merging and ask. Don't change files outside the task's folder without saying so (`polyps/spiral-cone/` is another session's untracked work; leave it).
+- Never put personal details in outside requests; never `pkill -f`; one recommended path; plain language.

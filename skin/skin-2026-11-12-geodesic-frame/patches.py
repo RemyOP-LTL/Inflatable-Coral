@@ -48,6 +48,92 @@ class Patcher:
         self.maxp = maxp                                  # most pentagons in one patch
         self.fp = min(f, fr.hole_diameter / 3.0)         # radius where a spoke meets a pentagon: never more than 1/3 of the polyp hole
         self._local = {}
+        self.usable = set()
+        self.plates_at = {}
+        for q in fr.part.get("plates", []):
+            for v in fr.polys[q]:
+                self.plates_at.setdefault(v, []).append(q)
+        allsp = sorted(tuple(sorted(e)) for e in (set(fr.tree) | {frozenset(e) for e in fr.loose} | set(fr.spine_spokes) | set(fr.edge_spokes)))
+        self.sid = {frozenset(e): i + 1 for i, e in enumerate(allsp)}                  # spoke numbers for the labels (S1, S2, ...)
+
+    def typical_length(self):
+        if not hasattr(self, "_typ"):
+            ls = [float(np.linalg.norm(self.fr.V[c] - self.fr.V[f_])) for lst in self.fr.arms.values() for c, f_ in lst]
+            self._typ = float(np.median(ls)) if ls else 3.0
+        return self._typ
+
+    def arm_list(self, p, patch):
+        if "_arms" not in patch:
+            patch["_arms"] = {}
+            for q in patch["order"]:
+                self._raw_arms(q, patch)
+            self._merge_tips(patch)
+        return patch["_arms"][p]
+
+    def _merge_tips(self, patch):
+        """Two or more arms of different pentagons that end on the same node meet there in 3D, but laid flat their tips land a little apart
+        (a flat patch does not close), which drew the node as a stretched circle. Each such arm is turned a few degrees about its own
+        corner (its length is kept) until its tip lands on the common point."""
+        groups = {}
+        for lst in patch["_arms"].values():
+            for a in lst:
+                if a["real_far"] is not None and not a["into"] and not a["stub"] and not a["nored"]:
+                    groups.setdefault(a["real_far"], []).append(a)
+        for far, items in groups.items():
+            if len(items) < 2:
+                continue
+            tips = np.array([it["b"] for it in items], float)
+            if np.max(np.linalg.norm(tips - tips.mean(0), axis=1)) > 2.0:
+                continue
+            tgt = tips.mean(0)
+            for _ in range(60):
+                new = []
+                for it in items:
+                    d = tgt - it["a"]; Ln = float(np.linalg.norm(it["b"] - it["a"]))
+                    new.append(it["a"] + d / (np.linalg.norm(d) or 1.0) * Ln)
+                tgt = np.mean(new, axis=0)
+            for it, nb in zip(items, new):
+                it["b"] = nb
+
+    def _raw_arms(self, p, patch):
+        """The arms of plate p as drawn in this patch (no spoke is ever cut in half). Each: corner, far, a/b flat ends, A3/B3 3D ends, normals,
+        into (the arm runs on into another pentagon of this patch). A pentagon corner that has no arm of its own in this patch gets either
+        a `stub` (the corner's spoke belongs to a neighbouring pentagon's patch or to the spine: this corner gets a round tip with a rivet
+        hole, lying on that spoke's tip) or, when its spoke ran off the edge of the surface, a plain `extra` spoke straight out."""
+        cache = patch["_arms"]
+        fr, T, order = self.fr, patch["T"], patch["order"]
+        L = self.local(p)
+        plate_nodes = {v for q in order for v in self.local(q)["plate"]}
+        out = []
+        for a in L["arms"]:
+            c, far = a["corner"], a["far"]
+            A, B = self.pos(p, T, c), self.pos(p, T, far)
+            into = far in plate_nodes and any(far in self.local(q)["plate"] and np.linalg.norm(self.pos(q, T, far) - B) < 0.05 for q in order)
+            out.append(dict(corner=c, far=far, real_far=far, a=A, b=B, A3=fr.V[c], B3=fr.V[far], nA=fr.vnorm[c], nB=fr.vnorm[far], into=into, half=False,
+                            stub=False, nored=False, tilt=a["tilt"], length=a["length"], spoke=frozenset((c, far))))
+        have = {a["corner"] for a in L["arms"]}
+        _, n, e1, e2 = L["frame"]
+        for v in L["plate"]:
+            if v in have:
+                continue
+            if any(q != p and q in order and any(f_ == v for c, f_ in lst) for q, lst in fr.arms.items()):
+                continue                                                          # a neighbour in this patch runs its spoke on into this corner
+            owned = any(q != p and any(f_ == v for c, f_ in lst) for q, lst in fr.arms.items()) or any(v in e for e in (set(fr.spine_spokes) | set(fr.edge_spokes)))
+            A = self.pos(p, T, v)
+            if owned:
+                out.append(dict(corner=v, far=None, real_far=None, a=A, b=A, A3=fr.V[v], B3=fr.V[v], nA=fr.vnorm[v], nB=fr.vnorm[v], into=False, half=False,
+                                stub=True, nored=True, tilt=0.0, length=0.0, spoke=None))
+            elif not [x for x in fr.adj[v] if x not in fr.polys[p]]:
+                rad = L["q"][v] - np.mean([L["q"][x] for x in L["plate"]], axis=0)
+                d3 = (rad[0] * e1 + rad[1] * e2) / (np.linalg.norm(rad) or 1.0)
+                ln = self.typical_length()
+                az = self.az3(p, d3)
+                th = az + T[p][0]
+                B = A + ln * np.array([math.cos(th), math.sin(th)])
+                out.append(dict(corner=v, far=None, real_far=None, a=A, b=B, A3=fr.V[v], B3=fr.V[v] + d3 * ln, nA=fr.vnorm[v], nB=fr.vnorm[v], into=False, half=False,
+                                stub=False, nored=True, tilt=math.degrees(math.atan2(float(np.dot(d3, n)), 1.0)), length=ln, spoke=None))
+        cache[p] = out
+        return out
 
     # ---- one part in its own plate plane -------------------------------------------------------
     def local(self, p):
@@ -186,6 +272,7 @@ class Patcher:
 
     def partition(self, usable):
         free = sorted(usable)
+        self.usable = set(free)
         out, left = [], list(free)
         while left:
             T, order, shapes = self.grow(left[0], left)
@@ -197,63 +284,72 @@ class Patcher:
     def payload(self, patch):
         fr, T, order = self.fr, patch["T"], patch["order"]
         parts, pos_of, bodies = [], {}, []
-        corner_pos = {}
-        for p_ in order:
-            for v in self.local(p_)["plate"]:
-                corner_pos[v] = self.pos(p_, T, v)
+        cen = {q_: np.mean([self.pos(q_, T, v) for v in self.local(q_)["plate"]], axis=0) for q_ in order}
+        def apo(q_):
+            return float(np.mean([np.linalg.norm(self.pos(q_, T, v) - cen[q_]) for v in self.local(q_)["plate"]]) * math.cos(math.pi / 5))
+        ends, spokes_lab = [], []
         for p in order:
             L = self.local(p)
-            pos = {v: self.pos(p, T, v) for v in L["q"]}
-            for v, xy in pos.items():
-                pos_of.setdefault(v, xy)
+            for v in L["q"]:
+                pos_of.setdefault(v, self.pos(p, T, v))
             bodies.append(self.shape_plate_only(p, T))
             arms = []
-            for a in L["arms"]:
-                A, B = tuple(pos[a["corner"]]), tuple(pos[a["far"]])
-                far = a["far"]
-                into = far in corner_pos and float(np.linalg.norm(corner_pos[far] - np.array(B))) < 0.05
-                bodies.append(self.arm_shape(A, B, into))
+            for a in self.arm_list(p, patch):
+                A, B = a["a"], a["b"]
+                if a["stub"]:
+                    rad = A - cen[p]; rad = rad / (np.linalg.norm(rad) or 1.0)
+                    ends.append(dict(id=0, node=int(a["corner"]), spine=False, half=True, dir=[round(float(rad[0]), 3), round(float(rad[1]), 3)], xy=[round(float(A[0]), 3), round(float(A[1]), 3)]))
+                    continue
+                bodies.append(self.arm_shape(tuple(A), tuple(B), a["into"]))
+                if a["real_far"] is not None and not a["into"]:
+                    pos_of[a["real_far"]] = np.asarray(B, float)
+                if not a["into"]:
+                    uu = np.asarray(B, float) - np.asarray(A, float); uu = uu / (np.linalg.norm(uu) or 1.0)
+                    ends.append(dict(id=0, node=(int(a["real_far"]) if a["real_far"] is not None else None), spine=False, half=True, dir=[round(float(uu[0]), 3), round(float(uu[1]), 3)], xy=[round(float(B[0]), 3), round(float(B[1]), 3)]))       # every open spoke end carries a rivet hole
                 u = (np.array(B) - np.array(A)); u = u / (np.linalg.norm(u) or 1.0)
-                cen = {q_: np.mean([self.pos(q_, T, v) for v in self.local(q_)["plate"]], axis=0) for q_ in order}
-                def apo(q_):
-                    return float(np.mean([np.linalg.norm(self.pos(q_, T, v) - cen[q_]) for v in self.local(q_)["plate"]]) * math.cos(math.pi / 5))
                 root = incircle_fold(cen[p], apo(p), A, u, self.w)
-                if into:
-                    q_ = next(x for x in order if far in self.local(x)["plate"])
+                if a["into"]:
+                    q_ = next(x for x in order if a["far"] in self.local(x)["plate"])
                     farf = incircle_fold(cen[q_], apo(q_), B, -u, self.w)
                 else:
                     farf = [[round(x, 3), round(y, 3)] for x, y in geom.fold_segments(A, B, self.w, self.D)[1]]
-                arms.append(dict(corner=a["corner"], far=far, tilt=round(a["tilt"], 2), L=round(a["length"], 3), into=into,
-                                 folds=[root, farf], a=[round(A[0], 3), round(A[1], 3)], b=[round(B[0], 3), round(B[1], 3)]))
-            parts.append(dict(pent=p, plate=[[round(float(pos[v][0]), 3), round(float(pos[v][1]), 3)] for v in L["plate"]], plate_nodes=L["plate"], arms=arms))
+                sid = self.sid.get(a["spoke"], 0)
+                arms.append(dict(corner=a["corner"], far=a["far"], tilt=round(a["tilt"], 2), L=round(a["length"], 3), into=a["into"], half=a["half"], sid=sid,
+                                 folds=[root, farf], a=[round(float(A[0]), 3), round(float(A[1]), 3)], b=[round(float(B[0]), 3), round(float(B[1]), 3)]))
+            parts.append(dict(pent=p, plate=[[round(float(self.pos(p, T, v)[0]), 3), round(float(self.pos(p, T, v)[1]), 3)] for v in L["plate"]], plate_nodes=L["plate"], arms=arms))
         nodes = set(pos_of)
-        ends = []
         for (a_, b_) in fr.loose:
             for v in (a_, b_):
                 if v in nodes and not any(v in fr.polys[p] for p in order):
-                    ends.append(dict(id=fr.loose_id[frozenset((a_, b_))], node=v, spine=False, xy=[round(float(pos_of[v][0]), 3), round(float(pos_of[v][1]), 3)]))
+                    ends.append(dict(id=self.sid.get(frozenset((a_, b_)), 0), node=v, spine=False, xy=[round(float(pos_of[v][0]), 3), round(float(pos_of[v][1]), 3)]))
         for key in set(fr.spine_spokes) | set(fr.edge_spokes):
             for v in key:
                 if v in nodes and v not in fr.band:
-                    ends.append(dict(id=0, node=v, spine=True, xy=[round(float(pos_of[v][0]), 3), round(float(pos_of[v][1]), 3)]))
+                    ends.append(dict(id=self.sid.get(key, 0), node=v, spine=True, xy=[round(float(pos_of[v][0]), 3), round(float(pos_of[v][1]), 3)]))
+        labels, folds_x = [], []
+        ex = patch.get("extra")
+        if ex:
+            e2, labels, folds_x, n2 = ex["lp"].items(ex)
+            ends += e2
         body = self.body_shape(patch, bodies)
-        U = unary_union([patch["shapes"][p] for p in order])
         ok, a, b = self.fits(body)
-        return dict(parts=parts, body=geom.polys_of(body), ends=ends, size=dict(w=round(b, 2), h=round(a, 2), fits=ok), plates=order,
+        nlab = [dict(id=int(v), xy=[round(float(pos_of[v][0]), 3), round(float(pos_of[v][1]), 3)]) for v in sorted(nodes)]
+        return dict(parts=parts, body=geom.polys_of(body), ends=ends, nodes=nlab, size=dict(w=round(b, 2), h=round(a, 2), fits=ok), plates=order,
                     vertices=sorted(nodes), spokes=[[x["corner"], x["far"]] for pt in parts for x in pt["arms"]],
-                    hole=fr.hole_diameter, w=self.w, D=self.D, f=self.f)
+                    hole=fr.hole_diameter, w=self.w, D=self.D, f=self.f, labels=labels, folds=folds_x, n_extra=len(ex["order"]) if ex else 0)
 
-    def body_shape(self, patch, bodies=None):
+    def body_shape(self, patch, bodies=None, extras=True):
         """The patch outline (shapely) with inside corners rounded, but only where a spoke meets a pentagon or where tips are
         (a rounding pass over the whole outline would also fill every window narrower than the rounding circle).
         Pentagon joins: radius min(f, 1/3 hole). Open-tip necks and spoke-to-spoke corners: radius f, built from just the spokes
         at that node."""
-        if "body" in patch:
-            return patch["body"]
+        ex = patch.get("extra") if extras else None
+        ck = "body_x" if ex else "body"
+        if ck in patch:
+            return patch[ck]
         T, order = patch["T"], patch["order"]
         w, D, f, fp = self.w, self.D, self.f, self.fp
         R = geom.tip_radius(w, D)
-        corner_pos = {v: self.pos(p_, T, v) for p_ in order for v in self.local(p_)["plate"]}
         plate_of = {v: p_ for p_ in order for v in self.local(p_)["plate"]}
         plates = {p_: geom.plate_shape([tuple(self.pos(p_, T, v)) for v in self.local(p_)["plate"]]) for p_ in order}
         base, fills = [], []
@@ -261,17 +357,29 @@ class Patcher:
         tips = {}
         for p in order:
             base.append(plates[p])
-            for a in self.local(p)["arms"]:
-                A, B = self.pos(p, T, a["corner"]), self.pos(p, T, a["far"])
+            for a in self.arm_list(p, patch):
+                A, B = a["a"], a["b"]
+                if a["stub"]:
+                    loc = unary_union([plates[p], Polygon_circle(A, R)])
+                    base.append(Polygon_circle(A, R))
+                    fills.append(geom.blend(loc, fp).difference(loc))
+                    continue
                 d = B - A; Ln = float(np.linalg.norm(d)); u = d / (Ln or 1.0)
-                far = a["far"]
-                into = far in corner_pos and float(np.linalg.norm(corner_pos[far] - B)) < 0.05
+                into = a["into"]
                 base.append(self.arm_shape(tuple(A), tuple(B), into))
                 corner_dirs.append((p, tuple(A), tuple(u)))
                 if into:
-                    corner_dirs.append((plate_of[far], tuple(B), tuple(-u)))
+                    corner_dirs.append((plate_of[a["far"]], tuple(B), tuple(-u)))
                 else:
                     tips.setdefault((round(float(B[0]) / 0.05), round(float(B[1]) / 0.05)), (B, []))[1].append((-u, Ln))
+        if ex:                                              # loose spokes hung on this patch's open tips
+            lpq = ex["lp"]
+            for i in ex["order"]:
+                q_ = ex["placed"][i]
+                base.append(lpq.shape(q_["p0"], q_["p1"]))
+                for p0_, p1_ in ((q_["p0"], q_["p1"]), (q_["p1"], q_["p0"])):
+                    d_ = p1_ - p0_; Ln_ = float(np.linalg.norm(d_))
+                    tips.setdefault((round(float(p0_[0]) / 0.05), round(float(p0_[1]) / 0.05)), (p0_, []))[1].append((d_ / (Ln_ or 1.0), Ln_))
         for pl, c, u in corner_dirs:                        # a spoke carrying straight on into a pentagon: round both inside corners
             loc = unary_union([plates[pl], geom.stub(c, u, w, 1.2 * w, 2.0 * w + 3.0 * fp)])
             fills.append(geom.blend(loc, fp).difference(loc))
@@ -282,12 +390,15 @@ class Patcher:
                 ell = min(Ln, 2 * f + 2 * R + w)
                 loc.append(geom.spoke_shape(tuple(B), tuple(B + u * ell), w, D, 0.0, ends=(True, False)))
             loc = unary_union(loc)
-            fills.append(geom.blend(loc, f).difference(loc))
-            if len(items) >= 2:
-                joints.append((tuple(B), [tuple(u) for u, _ in items]))
-        fills += geom.junction_fillers(joints, w, D, f)
-        patch["body"] = unary_union(base + fills)
-        return patch["body"]
+            neck = geom.blend(loc, f).difference(loc)
+            if len(items) >= 2:                              # two or more spokes on one node: each corner between them is one radius tangent to both edges and the tip circle
+                fl, wedges = geom.junction_fillers([(tuple(B), [tuple(u) for u, _ in items])], w, D, f)
+                if wedges:
+                    neck = neck.difference(unary_union(wedges))
+                fills += fl
+            fills.append(neck)
+        patch[ck] = unary_union(base + fills)
+        return patch[ck]
 
     def shape_plate_only(self, p, T):
         rot, t = T[p]

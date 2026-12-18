@@ -19,7 +19,7 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W.toFixed(2)} ${H.toFixed(2)}"${size} font-family="sans-serif">${inner}</svg>`;
   };
   const scaleBar = (b, X, Y, n) => `<line x1="${X(b.x0 + 1)}" y1="${Y(b.y0 + 1)}" x2="${X(b.x0 + 1 + n)}" y2="${Y(b.y0 + 1)}" stroke="#222" stroke-width="0.15"/><text x="${X(b.x0 + 1)}" y="${Y(b.y0 + 1.4)}" font-size="1" fill="#222">${n} in</text>`;
-  const lab = (X, Y, p, t, c) => `<text x="${X(p[0])}" y="${Y(p[1])}" font-size="0.85" text-anchor="middle" fill="${c}" stroke="#fff" stroke-width="0.2" paint-order="stroke" font-weight="600">${t}</text>`;
+  const lab = (X, Y, p, t, c) => `<text x="${X(p[0])}" y="${Y(p[1])}" font-size="0.55" text-anchor="middle" fill="${c}" stroke="#fff" stroke-width="0.14" paint-order="stroke" font-weight="600">${t}</text>`;
   const foldLine = (X, Y, s) => `<line x1="${X(s[0][0])}" y1="${Y(s[0][1])}" x2="${X(s[1][0])}" y2="${Y(s[1][1])}" stroke="${FOLD}" stroke-width="0.09" stroke-dasharray="0.28 0.18"/>`;
 
   const ringPath = (r, X, Y) => 'M' + r.map(p => X(p[0]) + ' ' + Y(p[1])).join('L') + 'Z';
@@ -35,15 +35,33 @@
       const c = [pt.plate.reduce((s, p) => s + p[0], 0) / pt.plate.length, pt.plate.reduce((s, p) => s + p[1], 0) / pt.plate.length];
       out += `<circle cx="${X(c[0])}" cy="${Y(c[1])}" r="${(P.hole / 2).toFixed(3)}" fill="#fff" stroke="${INK}" stroke-width="0.06"/>`;
     });
-    P.parts.forEach(pt => pt.arms.forEach(a => {
-      a.folds.forEach(s => { out += foldLine(X, Y, s); });
-      const mx = (a.folds[0][0][0] + a.folds[0][1][0]) / 2, my = (a.folds[0][0][1] + a.folds[0][1][1]) / 2, dx = a.b[0] - a.a[0], dy = a.b[1] - a.a[1], L = Math.hypot(dx, dy) || 1;
-      out += lab(X, Y, [mx + dx / L * 1.2, my + dy / L * 1.2 - 0.3], Math.abs(a.tilt).toFixed(0) + '°', FOLD);
-    }));
+    P.parts.forEach(pt => pt.arms.forEach(a => { a.folds.forEach(s => { out += foldLine(X, Y, s); }); }));
+    (P.folds || []).forEach(s => { out += foldLine(X, Y, s); });
+    // every rivet position once (a node is anywhere a rivet goes); a spoke's own tip, a pentagon corner that takes a spoke from another piece, a loose or spine spoke's end
+    const riv = {};
     P.ends.forEach(e => {
-      const c = e.spine ? SPINE_INK : INK;
-      out += `<circle cx="${X(e.xy[0])}" cy="${Y(e.xy[1])}" r="${(rh / 2).toFixed(3)}" fill="#fff" stroke="${c}" stroke-width="${e.spine ? 0.09 : 0.04}"/>`;
-      out += lab(X, Y, [e.xy[0], e.xy[1] + 0.9], e.spine ? 'S' : e.id, e.spine ? SPINE_INK : '#8a3d0c');
+      const k = Math.round(e.xy[0] * 4) + ',' + Math.round(e.xy[1] * 4);
+      const r = riv[k] || (riv[k] = { xy:e.xy, node:null, dir:null, spine:false });
+      if (e.node !== null && e.node !== undefined) r.node = e.node;
+      if (e.dir) r.dir = e.dir;
+      if (e.spine) r.spine = true;
+    });
+    Object.values(riv).forEach(r => {
+      out += `<circle cx="${X(r.xy[0])}" cy="${Y(r.xy[1])}" r="${(rh / 2).toFixed(3)}" fill="#fff" stroke="${r.spine ? SPINE_INK : INK}" stroke-width="${r.spine ? 0.09 : 0.04}"/>`;
+    });
+    // labels: each spoke S<number> lying along the spoke, each node n<number> on the node itself (a pentagon corner's label sits just inside the plate)
+    const tx = (x, y, t, c, size, rot) => `<text x="${X(x)}" y="${Y(y)}" font-size="${size}" text-anchor="middle" dominant-baseline="central" fill="${c}" stroke="#fff" stroke-width="0.12" paint-order="stroke" font-weight="700"${rot ? ` transform="rotate(${rot} ${X(x)} ${Y(y)})"` : ''}>${t}</text>`;
+    P.parts.forEach(pt => pt.arms.forEach(a => {
+      const mx = (a.a[0] + a.b[0]) / 2, my = (a.a[1] + a.b[1]) / 2;
+      let ang = -Math.atan2(a.b[1] - a.a[1], a.b[0] - a.a[0]) * 180 / Math.PI; if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+      out += tx(mx, my, a.sid ? 'S' + a.sid + (a.half ? '\u00bd' : '') : 'extra', '#111', 0.5, ang);
+    }));
+    (P.labels || []).forEach(l => { out += tx(l.xy[0], l.xy[1], l.text, '#111', 0.5, l.ang); });
+    const Rt = Math.max(P.D, P.w) / 2;
+    Object.values(riv).forEach(r => {
+      if (r.node === null) return;
+      const d = r.dir || [0, 1];
+      out += tx(r.xy[0] + d[0] * (Rt + 0.55), r.xy[1] + d[1] * (Rt + 0.55), 'n' + r.node, r.spine ? SPINE_INK : '#8a3d0c', 0.5, 0);
     });
     out += scaleBar(b, X, Y, 6);
     return wrap(b, out, forFile);
