@@ -29,3 +29,6 @@ Remy's prototype did not work as hoped and took a lot of sewing. Ask before rede
 ## Next
 - Remy to choose whether tabs should be the default.
 - Ask what did not work in the prototype before changing the shape.
+
+## Settings are remembered (added 2026-12-18, Remy's request)
+The page writes changed settings to `last-settings.json` (not in git) and loads them on opening, so Refresh tool and reopening keep them. Only values that differ from the starting values are stored, so new starting values still apply.
