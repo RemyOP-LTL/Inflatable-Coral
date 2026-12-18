@@ -37,6 +37,7 @@ FIELDS = [
     ("Fingers", "WEB_ROUND", "Webbing radius between fingers", "mm", 2, 40, 1),
     ("Seam", "SEAM", "Seam allowance", "mm", 6, 25, 1),
     ("Seam", "NOTCH_DEPTH", "Finger notch depth (0 = none)", "mm", 0, 25, 0.5),
+    ("Seam", "FINGER_NOTCHES", "Notches on each side of a finger", "", 0, 10, 1),
     ("Seam", "FABRIC_WIDTH", "Fabric width (fit check)", "mm", 300, 3000, 10),
     ("Tabs", "TAB_SIZE", "Tab width", "mm", 6, 25, 1),
     ("Tabs", "TAB_LENGTH", "Tab length", "mm", 3, 60, 1),

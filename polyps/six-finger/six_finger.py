@@ -40,6 +40,7 @@ NOTCH_DEPTH = 6.0           # V match marks on the finger seams (0 = none)
 TAB_SIZE = 12.0
 TAB_LENGTH = 12.0
 STRING_HOLE = 4.0           # hole in the middle of the star for the 3D-printed string anchor (diameter; 0 = none)
+FINGER_NOTCHES = 4.0        # match notches along each side of a finger (two more sit round the tip)
 TABS_HALF_SEAM = 3.0        # tabs along each side seam edge of a half
 FABRIC_WIDTH = 1470.0
 LASER_BED_SHORT = 609.6
@@ -47,7 +48,7 @@ LASER_BED_LONG = 914.4
 NEST_GAP = 3.0
 
 NAMES = ["HEIGHT", "DIAMETER_BOTTOM", "MID_HEIGHT", "MID_DIAMETER", "DIAMETER_TOP", "FINGER_LENGTH", "FINGER_TIP_WIDTH", "WEB_ROUND",
-         "SEAM", "NOTCH_DEPTH", "TAB_SIZE", "TAB_LENGTH", "TABS_HALF_SEAM", "STRING_HOLE", "FABRIC_WIDTH", "LASER_BED_SHORT",
+         "SEAM", "NOTCH_DEPTH", "TAB_SIZE", "TAB_LENGTH", "TABS_HALF_SEAM", "STRING_HOLE", "FINGER_NOTCHES", "FABRIC_WIDTH", "LASER_BED_SHORT",
          "LASER_BED_LONG", "NEST_GAP"]
 
 
@@ -315,15 +316,22 @@ class Finger:
         return self.M + np.outer(uv[:, 0], self.right) + np.outer(uv[:, 1], self.up)
 
     def marks(self):
-        """Where the match notches go: (point, tangent, outward direction)."""
+        """Where the match notches go: (point, tangent, outward direction). FINGER_NOTCHES on each side, evenly spaced along
+        the seam from the webbing corner to the start of the round tip, plus two round the tip. They are spaced by length, and
+        both faces of a finger have the same seam length, so the notches meet."""
         c, F, t = self.c, self.F, self.t
         r = t / 2
         out = []
-        side = side_curve(c, F, t, *web_size(c, F, t), n=101)
-        p, d = side[50], unit(side[51] - side[49])                # one half way up each side of the finger
-        n = np.array([-d[1], d[0]])
-        out.append((p, d, n))
-        out.append((p * [-1, 1], d * [-1, 1], n * [-1, 1]))
+        side = self.profile[: int(np.argmax(np.all(np.isclose(self.profile, [-r, F - r]), axis=1))) + 1]
+        s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(side, axis=0).T))])
+        at = lambda x: np.array([np.interp(x, s, side[:, 0]), np.interp(x, s, side[:, 1])])
+        n_side = max(0, int(round(FINGER_NOTCHES)))
+        for i in range(n_side):
+            x = s[-1] * (i + 1) / (n_side + 1)
+            p, d = at(x), unit(at(x + 1.0) - at(x - 1.0))
+            n = np.array([-d[1], d[0]])
+            out.append((p, d, n))
+            out.append((p * [-1, 1], d * [-1, 1], n * [-1, 1]))
         for deg in (45, 135):                                    # two round the tip
             a = math.radians(deg)
             n = np.array([math.cos(a), math.sin(a)])
