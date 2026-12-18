@@ -109,3 +109,6 @@ The profile is a smooth curve (quadratic) through the three diameters. A smooth 
 
 ## Tab length (2026-11-25)
 New setting `TAB_LENGTH` (default 12 mm = square tabs): how far the alignment tabs reach out from the seam allowance. `TAB_SIZE` is now the tab width along the edge. Frill tabs keep their own `FRILL_TAB_LENGTH`.
+
+## Settings are remembered (added 2026-12-18, Remy's request)
+The page writes changed settings to `last-settings.json` (not in git) and loads them on opening, so Refresh tool and reopening keep them. Only values that differ from the starting values are stored, so new starting values still apply.
