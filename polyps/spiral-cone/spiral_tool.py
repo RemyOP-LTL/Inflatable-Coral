@@ -54,6 +54,9 @@ FIELDS = [
     ("Air holes", "AIR_HOLE_DIAMETER", "Hole diameter (0 = none)", "mm", 0, 3, 0.1),
     ("Air holes", "AIR_HOLE_SPACING", "Hole spacing", "mm", 2, 40, 0.5),
     ("Air holes", "AIR_HOLE_OFFSET", "Distance from the stitch line", "mm", 3, 40, 0.5),
+    ("Tabs", "TAB_COUNT", "Tabs on the non-frill edge (0 = none)", "", 0, 12, 1),
+    ("Tabs", "TAB_SIZE", "Tab width", "mm", 4, 30, 1),
+    ("Tabs", "TAB_LENGTH", "Tab length", "mm", 3, 40, 1),
     ("Alignment", "PIN_HOLE_DIAMETER", "Pin hole diameter (0 = none)", "mm", 0, 4, 0.5),
     ("Alignment", "PIN_SPACING", "Pin station spacing", "mm", 15, 150, 5),
 ]

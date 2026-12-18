@@ -56,6 +56,9 @@ AIR_HOLE_SPACING = 6.0      # ASSUMED
 AIR_HOLE_OFFSET = 9.0       # ASSUMED. From the under edge's stitch line, onto the outside face
 PIN_HOLE_DIAMETER = 1.5     # alignment holes on the stitch lines (0 = none)
 PIN_SPACING = 40.0          # ASSUMED. One station about every this many mm
+TAB_COUNT = 4               # tabs sticking out of the under (non-fringe) edge of each half, evenly spaced (0 = none)
+TAB_SIZE = 12.0             # tab width along the edge (same as the sea anemone)
+TAB_LENGTH = 12.0           # how far a tab reaches past the cut edge
 FABRIC_WIDTH = 1473.2       # ASSUMED usable fabric width, 58 in (bought in inches)
 LASER_BED_SHORT = 609.6     # laser bed, short side (24 in)
 LASER_BED_LONG = 914.4      # laser bed, long side (36 in)
@@ -63,7 +66,7 @@ LASER_BED_LONG = 914.4      # laser bed, long side (36 in)
 NAMES = ["LENGTH", "BASE_DIAMETER", "TIP_DIAMETER", "CUFF_HEIGHT", "CUFF_IN_STRIP", "CUFF_DIAMETER", "TWIST_ON", "TWIST_DEG", "SEAM",
          "UNDERLAP", "LAP_OVER", "FRILL_START", "FRILL_END_FROM_TIP", "FRILL_LENGTH", "FRINGE_WIDTH", "FRILL_WAVE", "FRILL_WAVE_LENGTH",
          "SACRIFICE_STRIP_WIDTH", "SACRIFICE_CONNECTOR_WIDTH", "SACRIFICE_CONNECTOR_LENGTH", "AIR_HOLE_DIAMETER", "AIR_HOLE_SPACING",
-         "AIR_HOLE_OFFSET", "PIN_HOLE_DIAMETER", "PIN_SPACING", "FABRIC_WIDTH", "LASER_BED_SHORT", "LASER_BED_LONG"]
+         "AIR_HOLE_OFFSET", "PIN_HOLE_DIAMETER", "PIN_SPACING", "TAB_COUNT", "TAB_SIZE", "TAB_LENGTH", "FABRIC_WIDTH", "LASER_BED_SHORT", "LASER_BED_LONG"]
 
 
 def settings():
@@ -293,6 +296,20 @@ def build():
     body = Polygon(np.vstack([a_line, b_line[::-1]])).buffer(0).intersection(annulus(r_in, r_out))
     if body.geom_type != "Polygon":
         body = max(body.geoms, key=lambda g: g.area)
+    # --- tabs on the under edge, evenly spaced from the bottom edge to the tip stitch line
+    n_tab = int(round(TAB_COUNT))
+    if n_tab > 0:
+        if TAB_SIZE <= 0 or TAB_LENGTH <= 0:
+            raise SystemExit("Tabs need a width and a length above zero (or set the number of tabs to 0).")
+        if c.s_total / n_tab < 1.2 * TAB_SIZE:
+            raise SystemExit("The tabs do not fit along the edge: use fewer or narrower tabs.")
+        for i in range(n_tab):
+            s = c.s_total * (i + 0.5) / n_tab
+            ss_ = np.linspace(s - TAB_SIZE / 2, s + TAB_SIZE / 2, 9)
+            tab = Polygon(np.vstack([c.at(0, ss_, 1.0 - UNDERLAP), c.at(0, ss_, -UNDERLAP - TAB_LENGTH)[::-1]]))   # overlaps the edge by 1 mm
+            body = body.union(tab)
+        if body.geom_type != "Polygon":
+            body = max(body.geoms, key=lambda g: g.area)
     if body.interiors:
         warn.append("The half's outline touches itself. Use less twist, a smaller underlap or a wider tip.")
     # --- the fringe, mapped onto edge B and spliced into the outline
@@ -401,6 +418,7 @@ def report(info):
           f"  Flat tip                      sewn straight across, {info['tip_flat']:.0f} mm wide, {SEAM:g} mm allowance turned in",
           f"  Fringe (each half)            {info['frill_len']:.0f} mm of seam, {info['n_slits']} strands {info['strand']:.1f} mm wide, {info['F']:.0f} mm long",
           f"  Lap seam                      {UNDERLAP:g} mm underlap, {LAP_OVER:g} mm past the stitch line on the fringe half",
+          f"  Tabs (each half)              " + (f"{int(round(TAB_COUNT))} on the under edge, {TAB_SIZE:g} x {TAB_LENGTH:g} mm" if TAB_COUNT >= 0.5 else "none"),
           f"  Air holes (each half)         " + (f"{info['n_air']} of {AIR_HOLE_DIAMETER:g} mm, {AIR_HOLE_OFFSET:g} mm from the stitch line" if info["n_air"] else "none"),
           f"  Pin holes                     " + (f"{info['n_pin']} stations on each stitch line (groups of 1, 2, 3), {PIN_HOLE_DIAMETER:g} mm" if info["n_pin"] else "none"),
           "  Cuff                          " + (f"part of each half, {CUFF_HEIGHT:g} mm tall, {info['d_open']:.0f} mm across at the open end"

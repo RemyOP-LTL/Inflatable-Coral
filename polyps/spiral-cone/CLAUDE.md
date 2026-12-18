@@ -10,7 +10,8 @@ The "cone worm" polyp: flat pattern tool and Mac app (`~/Applications/Cone Worm.
 - **Tip:** sewn last, straight across like a pillowcase, seam allowance turned in.
 - **Seams:** straight or twisted (switch + twist in degrees, greyed out when off).
 - **Cuff:** part of each half (default), or a separate band with its own height and open-end diameter.
-- **Alignment:** no notches or tabs on a lap seam, so pin holes on both stitch lines at matching places, in groups of 1, 2, 3. Suggested with wash-away basting tape.
+- **Tabs (Remy, 2026-12-18):** 4 square tabs (12 x 12 mm) sticking out of the under edge of each half, evenly spaced; count and size are settings.
+- **Alignment:** pin holes on both stitch lines at matching places, in groups of 1, 2, 3. Suggested with wash-away basting tape.
 
 ## Files
 - `spiral_cone.py`: all the pattern maths and the PDF/DXF/SVG writers. `python3 spiral_cone.py --out folder`; `CONE="TWIST_ON=1,..."` changes settings.
