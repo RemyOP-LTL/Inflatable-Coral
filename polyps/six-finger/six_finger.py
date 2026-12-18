@@ -32,8 +32,8 @@ MID_HEIGHT = 100.0          # the neck: how far up from the bottom
 MID_DIAMETER = 130.0
 DIAMETER_TOP = 150.0        # the six finger bases share this circle, so each finger is about a third of it across
 FINGER_LENGTH = 100.0       # base of the finger to its tip
-FINGER_TIP_WIDTH = 40.0     # flat width of the finger near the tip (the tip is a half circle of this width)
-WEB_ROUND = 14.0            # webbing between fingers: each finger pinches in by this much at its base with a round fillet (0 = sharp V)
+FINGER_TIP_WIDTH = 40.0     # flat width of the bulb at the tip (a half circle of this width); may be wider than the finger's neck
+WEB_ROUND = 18.0            # radius of the webbing between fingers; each finger's neck is (base width - 2 x this)
 SEAM = 12.0                 # seam allowance
 NOTCH_DEPTH = 6.0           # V match marks on the finger seams (0 = none)
 TAB_SIZE = 12.0
@@ -225,32 +225,87 @@ class Piece:
 
 
 # ----------------------------------------------------------------------------- the finger shape
-def finger_edge(c, F, t, n_arc=48, web=None, n_web=14):
+STAR_BETA = math.radians(30)        # half the angle between neighbouring arms of the star
+
+
+def bezier(p0, p1, p2, p3, n):
+    u = np.linspace(0, 1, n)[:, None]
+    return ((1 - u) ** 3 * p0 + 3 * (1 - u) ** 2 * u * p1 + 3 * (1 - u) * u ** 2 * p2 + u ** 3 * p3)
+
+
+def path_length(pts):
+    return float(np.hypot(*np.diff(pts, axis=0).T).sum())
+
+
+def web_size(c, F, t):
+    """The webbing radius actually used, and the height where the web curve ends (the finger's neck)."""
+    w = max(1.0, min(WEB_ROUND, c / 2 - 8.0))
+    Y = min(1.7 * w, F - t / 2 - 8.0)
+    if Y < 0.7 * w:
+        w = max(1.0, (F - t / 2 - 8.0) / 0.9)
+        Y = F - t / 2 - 8.0
+    return w, Y
+
+
+def web_curve(w, Y, beta, k, n=28):
+    """One side of the webbing, from the corner between two fingers (0, 0) up to the neck (w, Y), x toward the finger.
+    It leaves the corner square to the line that splits the two fingers (so the neighbour's curve carries straight on
+    from it, with no point) and arrives at the neck running along the finger."""
+    a = w / math.cos(beta)
+    b = Y - w * math.tan(beta)
+    p0, p3 = np.array([0.0, 0.0]), np.array([w, Y])
+    p1 = p0 + k * a * np.array([math.cos(beta), math.sin(beta)])
+    p2 = p3 - np.array([0.0, k * b])
+    return bezier(p0, p1, p2, p3, n)
+
+
+def web_match(w, Y, beta, target):
+    """The curve fullness that gives this web curve the wanted length, so the two seam edges sew together."""
+    lo, hi = 0.05, 1.0
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        if path_length(web_curve(w, Y, beta, mid, 200)) < target:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def side_curve(c, F, t, w, Y, n=30):
+    """The finger's side above the web: a smooth S from the neck out (or in) to the widest point of the round tip."""
+    r = t / 2
+    p0, p3 = np.array([-c / 2 + w, Y]), np.array([-r, F - r])
+    h = (p3[1] - p0[1]) * 0.5
+    return bezier(p0, p0 + [0, h], p3 - [0, h], p3, n)
+
+
+def finger_edge(c, F, t, beta, half_beta, n_arc=48):
     """The sewn outline of one finger face, from the left base corner over the tip to the right base corner, in its own
-    (across, up) coordinates. Base width c, length F, straight sides to a half-circle tip of width t. At each base corner the
-    side leaves along the base line and turns up in a round fillet of radius `web` (the rounded webbing between fingers),
-    so the finger necks in by `web` on each side just above its base."""
-    web = WEB_ROUND if web is None else web
-    web = max(0.0, min(web, c / 2 - t / 2 - 1.0, F / 3))
+    (across, up) coordinates. Base width c (corner to corner), length F, a round webbing curve at each corner, a smooth
+    neck, and a half circle of width t at the tip. beta is half the angle to the neighbouring finger on this piece;
+    half_beta is that angle on the body halves, which sets the seam length the other pieces must match."""
+    w, Y = web_size(c, F, t)
+    k = 0.55
+    if abs(beta - half_beta) > 1e-6:
+        k = web_match(w, Y, beta, path_length(web_curve(w, Y, half_beta, 0.55, 200)))
+    web = web_curve(w, Y, beta, k) + [-c / 2, 0.0]
+    left = np.vstack([web, side_curve(c, F, t, w, Y)[1:]])
     r = t / 2
     a = np.linspace(math.pi, 0, n_arc)
     arc = np.column_stack([r * np.cos(a), (F - r) + r * np.sin(a)])
-    if web < 0.5:
-        return np.vstack([[-c / 2, 0.0], arc, [c / 2, 0.0]])
-    b = np.linspace(-math.pi / 2, 0, n_web)               # fillet centred in the gap beside the finger
-    left = np.column_stack([-c / 2 + web * np.cos(b), web + web * np.sin(b)])
-    right = left[::-1] * np.array([-1, 1])
-    return np.vstack([left, arc, right])
+    return np.vstack([left, arc[1:-1], left[::-1] * np.array([-1, 1])])
 
 
 class Finger:
     """A finger face placed on the flat piece: base middle M, direction `up` it points (unit vector)."""
 
-    def __init__(self, M, up, c, F, t):
+    def __init__(self, M, up, c, F, t, beta, half_beta):
         self.M, self.up = np.asarray(M, float), np.asarray(up, float)
         self.right = np.array([-self.up[1], self.up[0]])        # to the finger's right, seen with the finger pointing up (y points down)
         self.c, self.F, self.t = c, F, t
-        self.edge = self.place(finger_edge(c, F, t))
+        self.beta, self.half_beta = beta, half_beta
+        self.profile = finger_edge(c, F, t, beta, half_beta)
+        self.edge = self.place(self.profile)
         self.base = (self.edge[0], self.edge[-1])
 
     def place(self, uv):
@@ -262,13 +317,11 @@ class Finger:
         c, F, t = self.c, self.F, self.t
         r = t / 2
         out = []
-        for s in (-1, 1):                                        # one on each straight side
-            w = min(WEB_ROUND, c / 2 - r - 1.0, F / 3) if WEB_ROUND >= 0.5 else 0.0
-            p0, p1 = np.array([s * (c / 2 - w), w]), np.array([s * r, F - r])
-            d = unit(p1 - p0)
-            p = p0 + (p1 - p0) * 0.6
-            n = np.array([s * d[1], -s * d[0]])
-            out.append((p, d, n))
+        side = side_curve(c, F, t, *web_size(c, F, t), n=101)
+        p, d = side[50], unit(side[51] - side[49])                # one half way up each side of the finger
+        n = np.array([-d[1], d[0]])
+        out.append((p, d, n))
+        out.append((p * [-1, 1], d * [-1, 1], n * [-1, 1]))
         for deg in (45, 135):                                    # two round the tip
             a = math.radians(deg)
             n = np.array([math.cos(a), math.sin(a)])
@@ -329,6 +382,33 @@ def finish_piece(name, sew, fingers, numbers, valleys, extra_tabs, flush=None):
     return pc, cut, outline, warn, n_notch
 
 
+def bulbs_clash(pairs, c, F, t):
+    """True if, with a tip bulb this wide, the seam allowances of any two neighbouring fingers overlap above the neck."""
+    try:
+        _, Y = web_size(c, F, t)
+        def zone(f):
+            g = Finger(f.M, f.up, c, F, t, f.beta, f.half_beta)
+            uv = g.profile[g.profile[:, 1] >= Y - 1e-6]
+            return Polygon(g.place(uv)).buffer(0).buffer(SEAM)
+        return any(zone(a).intersection(zone(b)).area > 1.0 for a, b in pairs)
+    except (ValueError, ZeroDivisionError):
+        return True
+
+
+def widest_tip(pairs, c, F):
+    """The widest tip bulb whose seam allowances still stay clear of the neighbours'."""
+    lo, hi = 8.0, max(8.0, min(2.5 * c, 2 * (F - 25)))
+    if bulbs_clash(pairs, c, F, lo):
+        return 0.0
+    for _ in range(14):
+        mid = (lo + hi) / 2
+        if bulbs_clash(pairs, c, F, mid):
+            hi = mid
+        else:
+            lo = mid
+    return lo
+
+
 # ----------------------------------------------------------------------------- build
 def build():
     H, rb, rm, rt = HEIGHT, DIAMETER_BOTTOM / 2, MID_DIAMETER / 2, DIAMETER_TOP / 2
@@ -344,21 +424,27 @@ def build():
     def top(f):
         return HG.ring_point("b", f)
     c = float(np.hypot(*(top(1 / 3) - top(0.0))))                 # base width of one finger face: a sixth of the top circle
-    if not (8 <= t <= c):
-        raise SystemExit(f"The finger tip width must be between 8 and {c:.0f} mm (the base width of a finger face).")
-    if F < t:
-        raise SystemExit("The finger must be at least as long as its tip is wide.")
+    if t < 8:
+        raise SystemExit("The finger tip width must be at least 8 mm.")
+    if F < t / 2 + 25:
+        raise SystemExit(f"The finger must be at least {t / 2 + 25:.0f} mm long for this tip width.")
     warn = []
     n_side = int(round(TABS_HALF_SEAM))
     pieces, parts, n_notch = [], [], 0
-    geo = dict(c=c, F=F, t=t, H=H, R=rt, Rb=rb, web=WEB_ROUND, halves=[], arms=[])
+    pts3 = [top(k / 3) for k in range(3)]
+    ups = []
+    for k in range(2):
+        d = unit(pts3[k + 1] - pts3[k])
+        ups.append(np.array([d[1], -d[0]]))
+    beta_h = math.acos(float(np.clip(ups[0] @ ups[1], -1, 1))) / 2
+    geo = dict(c=c, F=F, t=t, H=H, R=rt, Rb=rb, halves=[], arms=[])
     for half, first in ((1, 1), (2, 4)):
         corners = [top(k / 3) for k in range(4)]
         fingers = []
         for k in range(3):
             P0, P1 = corners[k], corners[k + 1]
             d = unit(P1 - P0)
-            fingers.append(Finger((P0 + P1) / 2, np.array([d[1], -d[0]]), c, F, t))
+            fingers.append(Finger((P0 + P1) / 2, np.array([d[1], -d[0]]), c, F, t, beta_h, beta_h))
         bottom = [HG.ring_point("a", f) for f in np.linspace(0, 1, 300)]
         tops = [q for f in fingers[::-1] for q in f.edge[::-1]]
         sew = np.array(bottom + list(HG.right[1:]) + tops[1:-1] + list(HG.left[::-1][:-1]))
@@ -384,8 +470,18 @@ def build():
     for k in range(6):
         a = math.radians(60 * k)
         up = np.array([math.cos(a), -math.sin(a)])
-        arms.append(Finger(up * apothem, up, c, F, t))
+        arms.append(Finger(up * apothem, up, c, F, t, STAR_BETA, beta_h))
     geo["arms"] = arms
+    pairs = [(h["fingers"][k], h["fingers"][k + 1]) for h in geo["halves"] for k in (0, 1)]
+    pairs += [(arms[k], arms[(k + 1) % 6]) for k in range(6)]
+    w_web, _ = web_size(c, F, t)
+    t_max = widest_tip(pairs, c, F)
+    if bulbs_clash(pairs, c, F, t):
+        warn.append(f"The seam allowances of neighbouring finger tips overlap. Make the tip width {math.floor(t_max)} mm or less.")
+    if w_web < WEB_ROUND - 0.05:
+        warn.append(f"The webbing radius was limited to {w_web:.0f} mm to leave a finger neck at least 16 mm wide and room below the tip.")
+    if w_web < SEAM:
+        warn.append(f"The webbing radius ({w_web:.0f} mm) is smaller than the seam allowance ({SEAM:g} mm), so the cut edge between fingers will close up.")
     sew = []
     for f in arms[::-1]:                                           # each arm runs from its left corner to its right corner
         sew += list(f.edge)
@@ -412,7 +508,7 @@ def build():
     if not fits:
         warn.append(f"The nested pieces need {ew:.0f} x {eh:.0f} mm and will not fit the laser bed in one go.")
     edge = float(np.hypot(*np.diff(arms[0].edge, axis=0).T).sum())
-    info = dict(geo=geo, warnings=warn, c=c, edge=edge, n_notch=n_notch, laser_extent=(ew, eh), fits_bed=fits, pieces=len(pieces),
+    info = dict(web=w_web, neck=c - 2 * w_web, tip_max=t_max, geo=geo, warnings=warn, c=c, edge=edge, n_notch=n_notch, laser_extent=(ew, eh), fits_bed=fits, pieces=len(pieces),
                 hg_edge=HG.L, hg_centre=HG.S_centre, hg_overlap=HG.overlap,
                 sizes=[(n, g.bounds[2] - g.bounds[0], g.bounds[3] - g.bounds[1]) for n, g in parts])
     return pieces, info
@@ -424,7 +520,8 @@ def report(info):
     c, t = info["c"], FINGER_TIP_WIDTH
     L += ["", "Results:",
           f"  Body                            {HEIGHT:g} mm tall, two halves; {DIAMETER_BOTTOM:g} mm across at the bottom, {MID_DIAMETER:g} at the neck, {DIAMETER_TOP:g} at the finger bases",
-          f"  Fingers                         6, each {FINGER_LENGTH:g} mm long; about {2 * c / math.pi:.0f} mm across at the base and {2 * t / math.pi:.0f} mm near the tip when inflated",
+          f"  Fingers                         6, each {FINGER_LENGTH:g} mm long; about {2 * info['neck'] / math.pi:.0f} mm across at the neck and {2 * t / math.pi:.0f} mm at the tip when inflated",
+          f"  Webbing                         {info['web']:.0f} mm radius between fingers; widest tip that keeps seam allowances apart: {info['tip_max']:.0f} mm",
           f"  Finger seam                     {info['edge']:.0f} mm per finger, {6 * info['edge'] / 1000:.2f} m in all",
           f"  Side seams                      2 of {info['hg_edge']:.0f} mm (middle of a half {info['hg_centre']:.0f} mm; the neck arcs overlap {info['hg_overlap']:.0f} mm, so expect some bunching)"]
     for n, w, h in info["sizes"]:
