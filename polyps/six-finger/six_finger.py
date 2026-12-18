@@ -23,7 +23,7 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 # ----------------------------------------------------------------------------- settings (millimetres). All defaults ASSUMED
@@ -340,11 +340,19 @@ class Finger:
         return [(self.place(p)[0], unit(self.place(d)[0] - O), unit(self.place(n)[0] - O)) for p, d, n in out]
 
 
-def valley_slit(P, d, length):
-    """A thin cut from the cut edge down to just short of the sew-line corner P between two fingers, along direction d."""
-    n = np.array([-d[1], d[0]])
-    a, b = P + d * 1.5, P + d * length
-    return Polygon([a, b + n * 0.4, b - n * 0.4])
+def valley_slit(cut, P, d, length):
+    """The snip between two fingers as ONE open line: from just past the cut edge down to just short of the sew-line corner P,
+    along direction d. (It was a 0.8 mm wide wedge, which made the laser trace two nearly touching lines and crawl round the
+    point.) Returns None if there is no seam allowance to snip."""
+    start = P + d * 1.5
+    ray = LineString([start, P + d * length])
+    inside = ray.intersection(cut)
+    parts = [g for g in getattr(inside, "geoms", [inside]) if g.geom_type == "LineString" and g.length > 0.5]
+    parts = [g for g in parts if Point(start).distance(g) < 0.1]
+    if not parts:
+        return None
+    reach = parts[0].length + 0.5                                  # a hair past the edge, so the snip is sure to open
+    return np.array([start + d * reach, start])
 
 
 def finish_piece(name, sew, fingers, numbers, valleys, extra_tabs, flush=None):
@@ -364,7 +372,7 @@ def finish_piece(name, sew, fingers, numbers, valleys, extra_tabs, flush=None):
         labels.append((p + f.up * (SEAM + TAB_SIZE / 2), str(num)))
         labels.append((f.place([0.0, f.F * 0.5])[0], f"finger {num}"))
     cut = unary_union([body] + squares)
-    cutters = [valley_slit(P, d, FINGER_LENGTH + 2 * SEAM) for P, d in valleys]
+    cutters = []
     depth = min(NOTCH_DEPTH, SEAM - 2.0)
     n_notch = 0
     if depth > 0.5:
@@ -378,12 +386,17 @@ def finish_piece(name, sew, fingers, numbers, valleys, extra_tabs, flush=None):
     if cut.geom_type != "Polygon":
         warn.append(f"The {name} piece's cut outline falls apart. Make the seam allowance or notches smaller.")
         cut = max(cut.geoms, key=lambda g: g.area)
+    cut = cut.simplify(0.05)                                       # drop the tiny steps left by the offset, which slow a laser
     if len(cut.interiors) > 0:
         warn.append(f"The {name} piece has a closed gap in its seam allowance (fingers or tabs overlapping). Make the fingers narrower at the tip or the allowance smaller.")
     pc = Piece(name)
     pc.add("cut", np.array(cut.exterior.coords))
     for hole in cut.interiors:
         pc.add("cut", np.array(hole.coords))
+    for P, d in valleys:                                           # after the outline: the first cut line is taken as the outline
+        snip = valley_slit(cut, P, d, FINGER_LENGTH + 2 * SEAM)
+        if snip is not None:
+            pc.add("cut", snip)
     pc.add("sew", np.array(outline.exterior.coords))
     for f in fingers:                                            # the fold / join line across the base of each finger (not sewn)
         pc.add("mark", np.array(f.base))
@@ -508,7 +521,7 @@ def build():
     if STRING_HOLE > 0:                                            # after the outline: the first cut line is taken as the outline
         if STRING_HOLE > c:
             raise SystemExit(f"The string hole must be {c:.0f} mm or less.")
-        a = np.linspace(0, 2 * math.pi, 73)
+        a = np.linspace(0, 2 * math.pi, max(24, int(math.pi * STRING_HOLE / 1.5)) + 1)   # no tiny steps for the laser to crawl through
         pc.add("cut", STRING_HOLE / 2 * np.column_stack([np.cos(a), np.sin(a)]))
     pieces.append(pc); parts.append(("star", cut)); warn += w; n_notch += nn
 
@@ -711,7 +724,7 @@ def write_pdf(path, pieces, detailed, sheet=0):
 
 def write_dxf(path, pieces, detailed, sheet=0):
     """Laser/CAD file, true size, units = millimetres. Plain ASCII DXF (R12 style), no extra libraries.
-    Layer CUT (one closed outline per piece); detailed adds SEW, MARK, LABELS, TITLES. The y axis points up."""
+    Layer CUT (one closed outline per piece, the single-line snips between fingers, the string hole); detailed adds SEW, MARK, LABELS, TITLES. The y axis points up."""
     items, w, h = export_items(pieces, detailed, sheet)
     code = []
 
@@ -724,7 +737,7 @@ def write_dxf(path, pieces, detailed, sheet=0):
             ents.append(("LABELS" if k == "label" else "TITLES", "text", a[0], t))
             continue
         closed = len(a) > 3 and np.allclose(a[0], a[-1])
-        layer = {"cut": "CUT" if (closed or k != "cut") else "SLITS", "sew": "SEW", "mark": "MARK"}[k]
+        layer = {"cut": "CUT", "sew": "SEW", "mark": "MARK"}[k]
         ents.append((layer, "poly", a[:-1] if closed else a, closed))
     put(0, "SECTION"); put(2, "HEADER")
     put(9, "$ACADVER"); put(1, "AC1009")
@@ -733,7 +746,7 @@ def write_dxf(path, pieces, detailed, sheet=0):
     put(9, "$EXTMIN"); put(10, "0.0"); put(20, f"{-h:.4f}"); put(30, 0)
     put(9, "$EXTMAX"); put(10, f"{w:.4f}"); put(20, "0.0"); put(30, 0)
     put(0, "ENDSEC")
-    layers = {"CUT": 1, "SLITS": 1, "SEW": 5, "MARK": 8, "LABELS": 1, "TITLES": 8}
+    layers = {"CUT": 1, "SEW": 5, "MARK": 8, "LABELS": 1, "TITLES": 8}
     put(0, "SECTION"); put(2, "TABLES"); put(0, "TABLE"); put(2, "LAYER"); put(70, len(layers))
     for nm, col in layers.items():
         put(0, "LAYER"); put(2, nm); put(70, 0); put(62, col); put(6, "CONTINUOUS")
