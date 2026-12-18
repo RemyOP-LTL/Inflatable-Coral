@@ -29,3 +29,6 @@ Remy wanted a curved web like a real hand (the first pinch still read as sharp, 
 
 ## What the inflation showed (2026-12-16, defaults)
 About 286 mm tall and 168 mm across; fingers splay only a little, the hexagon domes up between them, and the neck creases all round (the hourglass overlap).
+
+## Settings are remembered (added 2026-12-18, Remy's request)
+The page writes changed settings to `last-settings.json` (not in git) and loads them on opening, so Refresh tool and reopening keep them. Only values that differ from the starting values are stored, so new starting values still apply.
