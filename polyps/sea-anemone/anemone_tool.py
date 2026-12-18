@@ -27,6 +27,7 @@ import sea_anemone as S
 
 # (section, setting, label, unit, min, max, step)  -- everything is in millimetres
 FIELDS = [
+    ("Method", "PATTERN_METHOD", "Pattern method", "method", 0, 1, 1),
     ("Tube shape", "HEIGHT", "Height", "mm", 50, 800, 5),
     ("Tube shape", "DIAMETER_BOTTOM", "Diameter at the bottom", "mm", 30, 400, 1),
     ("Tube shape", "DIAMETER_TOP", "Diameter at the top", "mm", 30, 400, 1),
@@ -38,17 +39,35 @@ FIELDS = [
     ("Frill", "FRILL_WAVE", "Frill waviness", "slider", 0, 15, 0.5),
     ("Frill", "FRILL_WAVE_LENGTH", "Wave length", "mm", 10, 200, 1),
     ("Frill", "FRILL_BAND", "Solid band beside the sew line", "mm", 0, 30, 1),
+    ("Frill", "SLIT_SINGLE_LINE", "Slits cut once as single lines", "switch", 0, 1, 1),
     ("Frill", "FRILL_NOTCH_DEPTH", "Frill notch depth (0 = none)", "mm", 0, 25, 0.5),
     ("Frill", "FRILL_NOTCHES_BETWEEN_TABS", "Frill notches between tabs", "", 0, 30, 1),
+    ("Sacrificial strip", "SACRIFICE_STRIP_WIDTH", "Strip width (0 = none)", "mm", 0, 10, 0.5),
+    ("Sacrificial strip", "SACRIFICE_CONNECTOR_WIDTH", "Bridge width", "mm", 0.3, 5, 0.1),
+    ("Sacrificial strip", "SACRIFICE_CONNECTOR_LENGTH", "Bridge length", "mm", 0.3, 10, 0.1),
+    ("Cap", "CAP_HOLE_DIAMETER", "Centre hole diameter (0 = none)", "mm", 0, 60, 0.5),
+    ("Air holes", "AIR_HOLE_DIAMETER", "Hole diameter (0 = none)", "mm", 0, 5, 0.1),
+    ("Air holes", "AIR_HOLE_DISTANCE", "Distance below the top seam", "mm", 1, 200, 0.5),
+    ("Air holes", "AIR_HOLE_COUNT", "Number of holes", "holes", 0, 400, 1),
+    ("String guide tabs", "GUIDE_TABS", "Number of tabs (both cones together)", "tabs", 0, 24, 1),
+    ("String guide tabs", "GUIDE_TAB_WIDTH", "Tab width", "mm", 1, 30, 0.5),
+    ("String guide tabs", "GUIDE_RING_DIAMETER", "Round end diameter", "mm", 3, 40, 0.5),
+    ("String guide tabs", "GUIDE_HOLE_DIAMETER", "Hole diameter", "mm", 0.5, 20, 0.5),
+    ("String guide tabs", "GUIDE_TAB_EXTRA", "Extra length", "mm", -30, 100, 0.5),
     ("Seam", "SEAM", "Seam allowance", "mm", 6, 25, 1),
     ("Seam", "TUBE_NOTCH_DEPTH", "Tube notch depth (0 = none)", "mm", 0, 25, 0.5),
     ("Seam", "TUBE_NOTCHES_BETWEEN_TABS", "Tube notches between tabs", "", 0, 20, 1),
     ("Seam", "FABRIC_WIDTH", "Fabric width (fit check)", "mm", 300, 3000, 10),
-    ("Tabs", "TAB_SIZE", "Tab size", "mm", 6, 25, 1),
+    ("Laser sheet", "LASER_BED_SHORT", "Laser bed, short side (24 in)", "mm", 100, 3000, 0.1),
+    ("Laser sheet", "LASER_BED_LONG", "Laser bed, long side (36 in)", "mm", 100, 4000, 0.1),
+    ("Laser sheet", "NEST_GAP", "Space between pieces", "mm", 0, 30, 0.5),
+    ("Tabs", "TAB_SIZE", "Tab width", "mm", 6, 25, 1),
+    ("Tabs", "TAB_LENGTH", "Tab length", "mm", 3, 60, 1),
     ("Tabs", "FRILL_TAB_LENGTH", "Frill tab length (loops for a hoop)", "mm", 5, 200, 1),
     ("Tabs", "TABS_LOWER_SEAM", "Lower cone seam (each edge)", "tabs", 0, 12, 1),
     ("Tabs", "TABS_MID_RING", "Central ring seam", "tabs", 1, 24, 1),
     ("Tabs", "TABS_UPPER_SEAM", "Upper cone seam (each edge)", "tabs", 0, 12, 1),
+    ("Tabs", "TABS_HALF_SEAM", "Hourglass halves: each seam edge", "tabs", 0, 12, 1),
     ("Tabs", "TABS_TOP_RING", "Cap ring (tube top, cap, frill)", "tabs", 1, 24, 1),
 ]
 DEFAULTS = {k: getattr(S, k) for k in S.NAMES}
@@ -336,6 +355,7 @@ PAGE = r"""<!doctype html>
 <main>
   <div>
     <div class="card sticky">
+      <div class="seg" id="mseg" style="margin-bottom:6px"><button id="m-0" type="button" class="on">Two cones</button><button id="m-1" type="button">Hourglass halves</button></div>
       <button id="rebuild" disabled>Rebuild</button>
       <button class="reset" id="reset">Reset to the starting values</button>
       <div class="row"><input type="text" id="snapname" placeholder="Snapshot name (optional)" maxlength="60"><button id="save" class="secondary">Save</button></div>
@@ -374,7 +394,8 @@ let built = '', curKey = '', snapNames = [], view = 'detailed', named = null;   
 function refreshBtn() { $('rebuild').disabled = JSON.stringify(vals) === built; drawProfile(); }
 for (const [sec, name, label, unit, lo, hi, step] of META.fields) {
   if (!secs[sec]) { const c = document.createElement('div'); c.className = 'card'; c.style.marginTop = '12px'; c.innerHTML = `<h2>${sec}</h2>`; $('sections').appendChild(c); secs[sec] = c; }
-  const d = document.createElement('div'); d.className = 'field';
+  if (unit === 'method') continue;                // set by the switch at the top, not a box
+  const d = document.createElement('div'); d.className = 'field'; d.dataset.field = name;
   if (unit === 'slider' || unit === 'sliderx') {          // a slider with its value shown; rebuilds when you let go
     d.innerHTML = `<label>${label}<span><span id="v-${name}"></span>${unit === 'slider' ? ' mm' : ''}</span></label><input type="range" id="n-${name}" min="${lo}" max="${hi}" step="${step}">`;
     secs[sec].appendChild(d);
@@ -382,6 +403,15 @@ for (const [sec, name, label, unit, lo, hi, step] of META.fields) {
     sl.value = vals[name]; $('v-' + name).textContent = vals[name];
     sl.oninput = () => { vals[name] = parseFloat(sl.value); $('v-' + name).textContent = vals[name]; refreshBtn(); };
     sl.onchange = () => { if (!$('rebuild').disabled) run(); };
+    continue;
+  }
+  if (unit === 'switch') {          // plain on/off (value 1 = on)
+    d.innerHTML = `<label>${label}<span class="sw"><span id="t-${name}-txt"></span><input type="checkbox" id="n-${name}"><span class="track"></span></span></label>`;
+    secs[sec].appendChild(d);
+    const cb = d.querySelector('input');
+    const show = () => { cb.checked = vals[name] >= 0.5; $('t-' + name + '-txt').textContent = cb.checked ? 'Yes' : 'No'; };
+    show();
+    cb.onchange = () => { vals[name] = cb.checked ? 1 : 0; show(); refreshBtn(); };
     continue;
   }
   if (unit === 'toggle') {          // Separate cuff: Yes = the cuff is its own band (CUFF_IN_STRIP = 0)
@@ -402,12 +432,26 @@ for (const [sec, name, label, unit, lo, hi, step] of META.fields) {
 }
 function sync() {
   for (const [, name, , unit] of META.fields) {
+    if (unit === 'method') continue;
     const el = $('n-' + name);
-    if (unit === 'toggle') { el.checked = vals[name] === 0; $('t-' + name + '-txt').textContent = el.checked ? 'Yes' : 'No'; }
+    if (unit === 'switch') { el.checked = vals[name] >= 0.5; $('t-' + name + '-txt').textContent = el.checked ? 'Yes' : 'No'; }
+    else if (unit === 'toggle') { el.checked = vals[name] === 0; $('t-' + name + '-txt').textContent = el.checked ? 'Yes' : 'No'; }
     else el.value = +(+vals[name]).toFixed(3);
     if (unit === 'slider') $('v-' + name).textContent = vals[name];
   }
+  updateMethodUI();
 }
+// pattern method switch: which fields apply to which method
+const METHOD_HIDE = {0: ['TABS_HALF_SEAM'],
+                     1: ['TABS_LOWER_SEAM', 'TABS_UPPER_SEAM', 'TABS_MID_RING', 'GUIDE_TABS', 'GUIDE_TAB_WIDTH', 'GUIDE_RING_DIAMETER', 'GUIDE_HOLE_DIAMETER', 'GUIDE_TAB_EXTRA']};
+function updateMethodUI() {
+  const m = vals.PATTERN_METHOD >= 0.5 ? 1 : 0;
+  $('m-0').classList.toggle('on', m === 0); $('m-1').classList.toggle('on', m === 1);
+  document.querySelectorAll('#sections .field').forEach(el => { el.style.display = METHOD_HIDE[m].includes(el.dataset.field) ? 'none' : ''; });
+  document.querySelectorAll('#sections .card').forEach(c => { c.style.display = [...c.querySelectorAll('.field')].some(f => f.style.display !== 'none') ? '' : 'none'; });
+}
+$('m-0').onclick = () => { vals.PATTERN_METHOD = 0; updateMethodUI(); refreshBtn(); run(); };
+$('m-1').onclick = () => { vals.PATTERN_METHOD = 1; updateMethodUI(); refreshBtn(); run(); };
 $('reset').onclick = () => { Object.assign(vals, META.defaults); sync(); run(); };
 $('rebuild').onclick = () => run();
 async function loadSnaps(select) {
@@ -525,6 +569,7 @@ $('xs').addEventListener('pointermove', e => {
 function xsEnd() { if (!xsDrag) return; xsDrag = null; xsFrozen = null; drawProfile(); if (!$('rebuild').disabled) run(); }
 $('xs').addEventListener('pointerup', xsEnd); $('xs').addEventListener('pointercancel', xsEnd);
 drawProfile();
+updateMethodUI();
 showView();
 function askName(ext) {
   if (!curKey) return;
