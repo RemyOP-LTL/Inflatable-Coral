@@ -40,6 +40,7 @@ FIELDS = [
     ("Seam", "FABRIC_WIDTH", "Fabric width (fit check)", "mm", 300, 3000, 10),
     ("Tabs", "TAB_SIZE", "Tab width", "mm", 6, 25, 1),
     ("Tabs", "TAB_LENGTH", "Tab length", "mm", 3, 60, 1),
+    ("String", "STRING_HOLE", "Hole in the middle of the star (0 = none)", "mm", 0, 40, 0.5),
     ("Tabs", "TABS_HALF_SEAM", "Each side seam edge", "tabs", 0, 12, 1),
     ("Laser sheet", "LASER_BED_SHORT", "Laser bed, short side (24 in)", "mm", 100, 3000, 0.1),
     ("Laser sheet", "LASER_BED_LONG", "Laser bed, long side (36 in)", "mm", 100, 4000, 0.1),
@@ -48,6 +49,32 @@ FIELDS = [
 DEFAULTS = {k: getattr(S, k) for k in S.NAMES}
 PAGE_DEFAULTS = dict(DEFAULTS)
 SNAPS = os.path.join(HERE, "snapshots")
+KEEP = os.path.join(HERE, "last-settings.json")   # the settings on screen, so a refresh or reopening keeps them
+
+
+def keep_settings(params):
+    """Remember the settings that differ from the starting values (so a new version's new starting values still apply)."""
+    try:
+        keep = {}
+        for _sec, name, *_ in FIELDS:
+            v = float(params.get(name, PAGE_DEFAULTS[name]))
+            if v == v and abs(v) <= 1e4 and v != PAGE_DEFAULTS[name]:
+                keep[name] = v
+        with open(KEEP + ".new", "w") as f:
+            json.dump(keep, f)
+        os.replace(KEEP + ".new", KEEP)
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass                                           # never let this stop the tool
+
+
+def last_settings():
+    try:
+        with open(KEEP) as f:
+            d = json.load(f)
+        return {name: float(d[name]) for _sec, name, *_ in FIELDS if name in d}
+    except (OSError, ValueError, TypeError):
+        return {}
+
 LOCK = threading.Lock()
 
 
@@ -66,7 +93,7 @@ def run_pattern(params):
             setattr(S, k, v)
         info, text = S.make(folder, "six-finger")
     shown = text[:text.index("\nSettings:")] + "\n" + text[text.index("Results:"):]      # the settings stay in the .txt file, not on the page
-    return key, {"text": shown, "warnings": info["warnings"]}
+    return key, {"text": shown, "warnings": info["warnings"], "sheets": len(info["sheets"])}
 
 
 # --- asking where to save an export (the standard Mac "Save" window, started from here so it works in the app and in a browser)
@@ -207,7 +234,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/":
-            meta = dict(fields=FIELDS, defaults=PAGE_DEFAULTS)
+            meta = dict(fields=FIELDS, defaults=PAGE_DEFAULTS, last=last_settings())
             self.send(200, PAGE.replace("__META__", json.dumps(meta)), "text/html; charset=utf-8")
         elif path == "/api/version":
             self.send(200, json.dumps(version()), "application/json")
@@ -218,7 +245,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200 if p else 404, json.dumps(p or {"error": "No such snapshot."}), "application/json")
         elif path.startswith("/out/"):
             parts = path.split("/")[2:]
-            ok = len(parts) == 2 and re.fullmatch(r"[0-9a-f]{12}", parts[0]) and re.fullmatch(r"six-finger(-detailed|-outline)?\.(svg|dxf|pdf|txt)|preview-(detailed|outline)\.svg|picture-3d\.png|mesh\.json", parts[1])
+            ok = len(parts) == 2 and re.fullmatch(r"[0-9a-f]{12}", parts[0]) and re.fullmatch(r"six-finger(-detailed|-outline\d?)?\.(svg|dxf|pdf|txt)|preview-(detailed|outline)\.svg|picture-3d\.png|mesh\.json", parts[1])
             f = os.path.join(OUT, *parts) if ok else None
             if f and os.path.isfile(f):
                 ext = f.rsplit(".", 1)[-1]
@@ -226,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra = None
                 if ext in ("svg", "dxf", "pdf") and "dl=1" in self.path:      # named: the saved snapshot name + _detailed or _outline + units
                     nm = snap_clean(parse_qs(urlparse(self.path).query).get("name", [""])[0]).replace(" ", "_")
-                    view = "outline" if "-outline." in parts[1] else "detailed"
+                    view = "outline" if "-outline" in parts[1] else "detailed"
                     extra = {"Content-Disposition": f'attachment; filename="{nm}_{view}_mm.{ext}"'}
                 self.send(200, open(f, "rb").read(), ctype, extra)
             else:
@@ -237,7 +264,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urlparse(self.path).path
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        if path == "/api/refresh":
+        if path == "/api/keep":
+            keep_settings(body.get("params"))
+            self.send(200, "{}", "application/json")
+        elif path == "/api/refresh":
+            if body.get("params"):
+                keep_settings(body["params"])
             ok, log = refresh_code()
             self.send(200, json.dumps({"ok": ok, "log": log}), "application/json")
             if ok:
@@ -247,9 +279,13 @@ class Handler(BaseHTTPRequestHandler):
                 key, view, ext = str(body.get("key", "")), str(body.get("view", "")), str(body.get("ext", ""))
                 if not (re.fullmatch(r"[0-9a-f]{12}", key) and view in ("detailed", "outline") and ext in ("pdf", "dxf", "svg")):
                     raise ValueError("bad request")
-                src = os.path.join(OUT, key, f"six-finger-{view}.{ext}")
+                sheet = int(body.get("sheet", 1))
+                if not 1 <= sheet <= 9:
+                    raise ValueError("bad request")
+                src = os.path.join(OUT, key, f"six-finger-{view}{sheet if sheet > 1 else ''}.{ext}")
+                more = view == "outline" and (sheet > 1 or os.path.isfile(os.path.join(OUT, key, f"six-finger-outline2.{ext}")))
                 nm = snap_clean(body.get("name", "")).replace(" ", "_")
-                dest = ask_save_path(f"{nm}_{view}_mm.{ext}")
+                dest = ask_save_path(f"{nm}_{view}{f'_sheet{sheet}' if more else ''}_mm.{ext}")
                 if not dest:
                     self.send(200, json.dumps({"cancelled": True}), "application/json")
                     return
@@ -272,6 +308,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/run":
             try:
                 key, res = run_pattern(body.get("params", {}))
+                keep_settings(body.get("params"))
                 self.send(200, json.dumps({"key": key, **res}), "application/json")
             except (ValueError, SystemExit, TypeError) as e:
                 self.send(400, json.dumps({"error": str(e) or "Those settings don't make a valid polyp."}), "application/json")
@@ -362,10 +399,10 @@ PAGE = r"""<!doctype html>
 <script>
 const META = __META__;
 const $ = id => document.getElementById(id);
-const vals = {...META.defaults};
+const vals = {...META.defaults, ...META.last};   // where you left off
 let seq = 0, zoom = 1, shownView = '';
 const secs = {};
-let built = '', curKey = '', snapNames = [], view = 'detailed', named = null;   // named = {cfg, name}: the settings that already have a saved snapshot name
+let sheets = 1, built = '', curKey = '', snapNames = [], view = 'detailed', named = null;   // named = {cfg, name}: the settings that already have a saved snapshot name
 
 function refreshBtn() { $('rebuild').disabled = JSON.stringify(vals) === built; drawProfile(); }
 for (const [sec, name, label, unit, lo, hi, step] of META.fields) {
@@ -416,6 +453,8 @@ function sync() {
 }
 $('reset').onclick = () => { Object.assign(vals, META.defaults); sync(); run(); };
 $('rebuild').onclick = () => run();
+// remember what is typed even before Rebuild is pressed
+window.addEventListener('change', () => fetch('/api/keep', {method: 'POST', body: JSON.stringify({params: vals})}).catch(() => {}));
 async function loadSnaps(select) {
   const names = await fetch('/api/snapshots').then(r => r.json()).catch(() => []);
   snapNames = names;
@@ -442,7 +481,7 @@ async function run() {
   if (r.error) { $('warnings').innerHTML = '<div class="warn err">' + r.error + '</div>'; refreshBtn(); return; }
   $('warnings').innerHTML = ''; $('card').classList.remove('stale');
   built = sent; refreshBtn();
-  curKey = r.key; showView();
+  curKey = r.key; sheets = r.sheets; showView();
   $('text').textContent = r.text;
 }
 
@@ -496,7 +535,7 @@ function showView() {
   $('zoombar').style.display = view === 'outline' ? '' : 'none';           // zoom only in the Laser cut view
   $('viewer').classList.toggle('nozoom', view === 'detailed');
   if (view !== shownView) { shownView = view; zoomTo(1); }
-  $('dlhelp').textContent = HELP[view];
+  $('dlhelp').textContent = HELP[view] + (view === 'outline' && sheets > 1 ? ' These pieces need ' + sheets + ' sheets: the save window opens once for each.' : '');
 }
 $('v-detailed').onclick = () => { view = 'detailed'; showView(); };
 $('v-outline').onclick = () => { view = 'outline'; showView(); };
@@ -595,14 +634,20 @@ $('dlgform').onsubmit = async e => {
   fetchFile(r.name);
 };
 async function fetchFile(name) {
-  const msg = $('dlmsg'); msg.className = 'derived'; msg.textContent = 'Choose where to save the file in the window that opened...';
-  const r = await fetch('/api/export', {method: 'POST', body: JSON.stringify({key: curKey, view, ext: wantExt, name})}).then(x => x.json()).catch(() => ({error: 'Lost the connection to the tool.'}));
-  if (r.error) { msg.className = 'warn err'; msg.textContent = r.error; return; }
-  if (r.cancelled) { msg.className = 'derived'; msg.textContent = 'Not saved (you cancelled the save window).'; return; }
+  const msg = $('dlmsg'), key = curKey, v = view, ext = wantExt, count = v === 'outline' ? sheets : 1, done = [];
+  let last = null;
+  for (let sheet = 1; sheet <= count; sheet++) {
+    msg.className = 'derived';
+    msg.textContent = 'Choose where to save ' + (count > 1 ? 'sheet ' + sheet + ' of ' + count : 'the file') + ' in the window that opened...';
+    const r = await fetch('/api/export', {method: 'POST', body: JSON.stringify({key, view: v, ext, name, sheet})}).then(x => x.json()).catch(() => ({error: 'Lost the connection to the tool.'}));
+    if (r.error) { msg.className = 'warn err'; msg.textContent = r.error; return; }
+    if (r.cancelled) { msg.className = 'derived'; msg.textContent = done.length ? 'Cancelled. Only saved: ' + done.join(', ') + '.' : 'Not saved (you cancelled the save window).'; return; }
+    done.push(r.file); last = r;
+  }
   msg.className = 'saved'; msg.textContent = '';
-  msg.append('Saved ' + r.file + ' in ' + r.folder + '. ');
+  msg.append('Saved ' + done.join(' and ') + ' in ' + last.folder + '. ');
   const b = document.createElement('a'); b.href = '#'; b.textContent = 'Show in Finder';
-  b.onclick = e => { e.preventDefault(); fetch('/api/reveal', {method: 'POST', body: JSON.stringify({path: r.path})}); };
+  b.onclick = e => { e.preventDefault(); fetch('/api/reveal', {method: 'POST', body: JSON.stringify({path: last.path})}); };
   msg.append(b);
 }
 fetch('/api/version').then(r => r.json()).then(v => {
@@ -611,7 +656,7 @@ fetch('/api/version').then(r => r.json()).then(v => {
 $('refresh-btn').onclick = async () => {
   const btn = $('refresh-btn'), msg = $('refresh-msg');
   btn.disabled = true; msg.textContent = 'Refreshing...';
-  const r = await fetch('/api/refresh', {method: 'POST', body: '{}'}).then(x => x.json()).catch(() => ({ok: false, log: 'Lost the connection.'}));
+  const r = await fetch('/api/refresh', {method: 'POST', body: JSON.stringify({params: vals})}).then(x => x.json()).catch(() => ({ok: false, log: 'Lost the connection.'}));
   if (!r.ok) { msg.textContent = r.log; btn.disabled = false; return; }
   msg.textContent = (r.log || '') + ' Restarting...';
   await new Promise(res => setTimeout(res, 2000));

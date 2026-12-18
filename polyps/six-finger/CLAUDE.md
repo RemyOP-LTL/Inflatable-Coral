@@ -27,5 +27,14 @@ Remy wanted a curved web like a real hand (the first pinch still read as sharp, 
 - Above the neck an S curve runs out to the round tip, so `FINGER_TIP_WIDTH` may exceed the neck. The limit is the neighbours' seam allowances touching: the numbers file gives the widest tip (62 mm at defaults) and Checks warns past it.
 - The 3D view's fabric folding resistance (`BEND`) was raised to 4.0 so folds are not jagged. Real thin nylon will crinkle more than the picture.
 
+## String hole (2026-12-18, Remy)
+`STRING_HOLE` (default 4 mm, 0 = none): a round cut in the middle of the star, where Remy will fix the string with a 3D-printed part. Not shown in the 3D view. The part itself is not designed here.
+
 ## What the inflation showed (2026-12-16, defaults)
 About 286 mm tall and 168 mm across; fingers splay only a little, the hexagon domes up between them, and the neck creases all round (the hourglass overlap).
+
+## Settings are remembered (added 2026-12-18, Remy's request)
+The page writes changed settings to `last-settings.json` (not in git) and loads them on opening, so Refresh tool and reopening keep them. Only values that differ from the starting values are stored, so new starting values still apply.
+
+## More than one laser sheet (added 2026-12-18, Remy's request, as in the five-finger app)
+Everything on one sheet when it fits (output unchanged). Otherwise whole pieces are spread over more sheets: files `-outline`, `-outline2`, ..., and saving asks once per sheet. A single piece bigger than the bed cannot be split; Checks says so.

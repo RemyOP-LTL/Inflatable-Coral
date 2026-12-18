@@ -18,6 +18,7 @@ import argparse
 import json
 import math
 import os
+import re
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
@@ -38,6 +39,7 @@ SEAM = 12.0                 # seam allowance
 NOTCH_DEPTH = 6.0           # V match marks on the finger seams (0 = none)
 TAB_SIZE = 12.0
 TAB_LENGTH = 12.0
+STRING_HOLE = 4.0           # hole in the middle of the star for the 3D-printed string anchor (diameter; 0 = none)
 TABS_HALF_SEAM = 3.0        # tabs along each side seam edge of a half
 FABRIC_WIDTH = 1470.0
 LASER_BED_SHORT = 609.6
@@ -45,7 +47,7 @@ LASER_BED_LONG = 914.4
 NEST_GAP = 3.0
 
 NAMES = ["HEIGHT", "DIAMETER_BOTTOM", "MID_HEIGHT", "MID_DIAMETER", "DIAMETER_TOP", "FINGER_LENGTH", "FINGER_TIP_WIDTH", "WEB_ROUND",
-         "SEAM", "NOTCH_DEPTH", "TAB_SIZE", "TAB_LENGTH", "TABS_HALF_SEAM", "FABRIC_WIDTH", "LASER_BED_SHORT",
+         "SEAM", "NOTCH_DEPTH", "TAB_SIZE", "TAB_LENGTH", "TABS_HALF_SEAM", "STRING_HOLE", "FABRIC_WIDTH", "LASER_BED_SHORT",
          "LASER_BED_LONG", "NEST_GAP"]
 
 
@@ -495,6 +497,11 @@ def build():
         d = np.array([math.cos(a), -math.sin(a)])
         valleys.append((d * c, d))
     pc, cut, outline, w, nn = finish_piece("star", np.array(keep), arms, range(1, 7), valleys, [])
+    if STRING_HOLE > 0:                                            # after the outline: the first cut line is taken as the outline
+        if STRING_HOLE > c:
+            raise SystemExit(f"The string hole must be {c:.0f} mm or less.")
+        a = np.linspace(0, 2 * math.pi, 73)
+        pc.add("cut", STRING_HOLE / 2 * np.column_stack([np.cos(a), np.sin(a)]))
     pieces.append(pc); parts.append(("star", cut)); warn += w; n_notch += nn
 
     for name, cut in parts:
@@ -502,13 +509,13 @@ def build():
         narrow = min(math.hypot(xs[1] - xs[0], ys[1] - ys[0]), math.hypot(xs[2] - xs[1], ys[2] - ys[1]))
         if narrow > FABRIC_WIDTH:
             warn.append(f"The {name} piece does not fit the {FABRIC_WIDTH:.0f} mm fabric.")
-    items, lw, lh = export_items(pieces, False)
-    ew, eh = lw - 20.0, lh - 20.0
-    fits = (ew <= LASER_BED_LONG - 10 and eh <= LASER_BED_SHORT - 10) or (ew <= LASER_BED_SHORT - 10 and eh <= LASER_BED_LONG - 10)
+    sheets = nest_sheets(pieces)
+    fits = all(x[4] for x in sheets)
+    ew, eh = sheets[0][2], sheets[0][3]
     if not fits:
         warn.append(f"The nested pieces need {ew:.0f} x {eh:.0f} mm and will not fit the laser bed in one go.")
     edge = float(np.hypot(*np.diff(arms[0].edge, axis=0).T).sum())
-    info = dict(web=w_web, neck=c - 2 * w_web, tip_max=t_max, geo=geo, warnings=warn, c=c, edge=edge, n_notch=n_notch, laser_extent=(ew, eh), fits_bed=fits, pieces=len(pieces),
+    info = dict(web=w_web, neck=c - 2 * w_web, tip_max=t_max, geo=geo, warnings=warn, c=c, edge=edge, n_notch=n_notch, sheets=[(x[2], x[3]) for x in sheets], laser_extent=(ew, eh), fits_bed=fits, pieces=len(pieces),
                 hg_edge=HG.L, hg_centre=HG.S_centre, hg_overlap=HG.overlap,
                 sizes=[(n, g.bounds[2] - g.bounds[0], g.bounds[3] - g.bounds[1]) for n, g in parts])
     return pieces, info
@@ -529,8 +536,9 @@ def report(info):
     if "inflated" in info:
         z = info["inflated"]
         L.append(f"  Simulated inflated size         {z['height']:.0f} mm tall, {z['width']:.0f} mm across at the widest (fabric stretch in the simulation {100 * z['stretch']:.1f}%)")
-    L += [f"  Match notches                   {info['n_notch']}",
-          f"  Laser sheet                     nested pieces need {info['laser_extent'][0]:.0f} x {info['laser_extent'][1]:.0f} mm: " + ("fits" if info["fits_bed"] else "DOES NOT FIT"), ""]
+    L += [f"  String hole                     " + (f"{STRING_HOLE:g} mm across, middle of the star" if STRING_HOLE > 0 else "none"),
+          f"  Match notches                   {info['n_notch']}",
+          f"  Laser sheets                    {len(info['sheets'])} ({', '.join(f'{w:.0f} x {h:.0f} mm' for w, h in info['sheets'])}): " + ("fits" if info["fits_bed"] else "DOES NOT FIT"), ""]
     L += ["Checks:"] + (["  " + w for w in info["warnings"]] or ["  none"])
     return "\n".join(L)
 
@@ -564,34 +572,71 @@ def title(name):
             "star": "STAR (cut 1): inner faces. Sew each arm to the finger with the same number"}[name]
 
 
-def nest_transforms(pieces):
-    """Turn and shift for each piece so they pack close together on the laser sheet (see six_nest.py). Cached on the pieces."""
+def _fits(w, h):
+    a, b = LASER_BED_LONG - 10.0, LASER_BED_SHORT - 10.0
+    return (w <= a and h <= b) or (w <= b and h <= a)
+
+
+def _nest_one(pieces):
+    """Pack these pieces close on one sheet (see six_nest.py). Returns (pieces, transforms or None, width, height, fits)."""
     import six_nest
-    key = (NEST_GAP, LASER_BED_SHORT, LASER_BED_LONG, id(pieces[0]))
-    cached = getattr(pieces[0], "_nest", None)
-    if cached and cached[0] == key:
-        return cached[1]
+    from shapely.geometry import Polygon as _P
+    from shapely.validation import make_valid as _mv
     shapes = {p.name: [a for k, a, t in p.items if k == "cut"][0] for p in pieces}
     tr = six_nest.nest(shapes, NEST_GAP, (LASER_BED_LONG - 10.0, LASER_BED_SHORT - 10.0))
     # check the real outlines really are at least (nearly) the gap apart; if not, give up on nesting
-    from shapely.geometry import Polygon as _P
-    from shapely.validation import make_valid as _mv
-    polys = {n: _mv(_P(six_nest.apply(shapes[n], tr[n]))) for n in shapes}               # the real outlines, not the grown ones
+    polys = {n: _mv(_P(six_nest.apply(shapes[n], tr[n]))) for n in shapes}
     names = list(polys)
     for i in range(len(names)):
         for j in range(i + 1, len(names)):
             if polys[names[i]].distance(polys[names[j]]) < min(NEST_GAP, 2.0) * 0.5 and NEST_GAP > 0:
                 tr = None
-    pieces[0]._nest = (key, tr)
-    return tr
+    place = layout(pieces)
+    allp = np.vstack([six_nest.apply(a, tr[p.name]) if tr else a + np.array(place[p.name][:2])
+                      for p in pieces for k, a, t in p.items if k == "cut"])
+    w, h = float(np.ptp(allp[:, 0])), float(np.ptp(allp[:, 1]))
+    return pieces, tr, w, h, _fits(w, h)
 
 
-def export_items(pieces, detailed):
+def nest_sheets(pieces):
+    """The pieces on as few laser sheets as they fit on: all on one if possible, otherwise largest first, each onto the first
+    sheet with room. A piece too big for the bed by itself can't be split, so then everything is shown on one sheet."""
+    key = (NEST_GAP, LASER_BED_SHORT, LASER_BED_LONG, id(pieces[0]))
+    cached = getattr(pieces[0], "_nest", None)
+    if cached and cached[0] == key:
+        return cached[1]
+    sheets = [_nest_one(pieces)]
+    if not sheets[0][4] and len(pieces) > 1:
+        def area(p):
+            a = [a for k, a, t in p.items if k == "cut"][0]
+            return float(np.prod(np.ptp(a, axis=0)))
+        split = []
+        for p in sorted(pieces, key=area, reverse=True):
+            for i, sheet in enumerate(split):
+                trial = _nest_one(sheet[0] + [p])
+                if trial[4]:
+                    split[i] = trial
+                    break
+            else:
+                alone = _nest_one([p])
+                if not alone[4]:
+                    split = None
+                    break
+                split.append(alone)
+        if split:
+            sheets = split
+    pieces[0]._nest = (key, sheets)
+    return sheets
+
+
+def export_items(pieces, detailed, sheet=0):
     """Everything an export file draws, at true size in mm, y pointing down, shifted so the drawing starts 10 mm in from
     the corner. detailed=False keeps only the cut lines (what the laser follows): one closed outline per piece, with the pieces
     nested close together (turned as needed); the Detailed view keeps its readable layout.
     Returns (items, width, height); items are (kind, points, text) with kind cut / sew / mark / label / title."""
-    tr = None if detailed else nest_transforms(pieces)
+    tr = None
+    if not detailed:
+        pieces, tr = nest_sheets(pieces)[sheet][:2]           # only what is on this laser sheet
     place = layout(pieces)
     items = []
     for p in pieces:
@@ -615,8 +660,8 @@ def export_items(pieces, detailed):
     return items, float(hi[0] - lo[0]), float(hi[1] - lo[1])
 
 
-def write_svg(path, pieces, detailed):
-    items, w, h = export_items(pieces, detailed)
+def write_svg(path, pieces, detailed, sheet=0):
+    items, w, h = export_items(pieces, detailed, sheet)
     style = {"cut": 'stroke="#d00000" stroke-width="0.5" fill="none"',
              "sew": 'stroke="#1d4ed8" stroke-width="0.4" stroke-dasharray="3 2" fill="none"',
              "mark": 'stroke="#777" stroke-width="0.4" stroke-dasharray="1.2 3" fill="none"'}
@@ -635,10 +680,10 @@ def write_svg(path, pieces, detailed):
         f.write("\n".join(out))
 
 
-def write_pdf(path, pieces, detailed):
+def write_pdf(path, pieces, detailed, sheet=0):
     """True-size PDF: the page is exactly as big as the drawing (1 PDF point = 1/72 inch), no grid, no scales.
     Laser version: black 0.001 in lines, nothing else."""
-    items, w, h = export_items(pieces, detailed)
+    items, w, h = export_items(pieces, detailed, sheet)
     fig = plt.figure(figsize=(w / 25.4, h / 25.4))
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, w); ax.set_ylim(h, 0); ax.axis("off")
@@ -656,10 +701,10 @@ def write_pdf(path, pieces, detailed):
     plt.close(fig)
 
 
-def write_dxf(path, pieces, detailed):
+def write_dxf(path, pieces, detailed, sheet=0):
     """Laser/CAD file, true size, units = millimetres. Plain ASCII DXF (R12 style), no extra libraries.
     Layer CUT (one closed outline per piece); detailed adds SEW, MARK, LABELS, TITLES. The y axis points up."""
-    items, w, h = export_items(pieces, detailed)
+    items, w, h = export_items(pieces, detailed, sheet)
     code = []
 
     def put(c, v):
@@ -722,7 +767,21 @@ def draw_preview(path, pieces, detailed):
     constant thickness on screen when zoomed. Detailed = every line and label; laser view = cut lines only."""
     import re
     matplotlib.rcParams["svg.fonttype"] = "none"
-    items, w, h = export_items(pieces, detailed)
+    beds = []                                               # (left, top, width, height, label) of each laser bed drawn
+    if detailed:
+        items, w, h = export_items(pieces, True)
+    else:
+        items, w, top = [], 0.0, 0.0
+        count = len(nest_sheets(pieces))
+        for k in range(count):
+            part, pw, ph = export_items(pieces, False, k)
+            bw_, bh_ = (LASER_BED_LONG, LASER_BED_SHORT) if (pw - 20) >= (ph - 20) else (LASER_BED_SHORT, LASER_BED_LONG)
+            items += [(kind, a + [0.0, top], t) for kind, a, t in part]
+            label = f"laser bed {LASER_BED_SHORT:g} x {LASER_BED_LONG:g} mm"
+            beds.append((5.0, 5.0 + top, bw_, bh_, f"sheet {k + 1} of {count}, {label}" if count > 1 else label))
+            w = max(w, pw, 10 + bw_)
+            top += max(ph, 10 + bh_) + 20.0
+        h = top - 20.0
     fig = plt.figure(figsize=(14, max(4.0, 14 * h / w + 1.3)), facecolor=BG)
     ax = fig.add_subplot(111, facecolor=BG)
     col = {"cut": ("#ff6a5c", "-", 1.2), "sew": ("#6aa7e8", "--", 1.0), "mark": ("#999999", ":", 1.0)}
@@ -733,12 +792,10 @@ def draw_preview(path, pieces, detailed):
             ax.text(a[0][0], a[0][1], t, fontsize=8, color="#d0d0d0")
         else:
             ax.plot(a[:, 0], a[:, 1], color=col[k][0], ls=col[k][1], lw=col[k][2])
+    for x, y, bw_, bh_, label in beds:
+        ax.plot([x, x + bw_, x + bw_, x, x], [y, y, y + bh_, y + bh_, y], color="#8fd18f", ls=(0, (6, 4)), lw=1.0)
+        ax.text(x + 5, y + bh_ - 4, label, fontsize=8, color="#8fd18f", va="bottom")
     xmax, ymax = w, h
-    if not detailed:                                                   # show the laser bed (dashed) with 5 mm kept free at its edge, turned the way the layout is longer
-        bw_, bh_ = (LASER_BED_LONG, LASER_BED_SHORT) if (w - 20) >= (h - 20) else (LASER_BED_SHORT, LASER_BED_LONG)
-        ax.plot([5, 5 + bw_, 5 + bw_, 5, 5], [5, 5, 5 + bh_, 5 + bh_, 5], color="#8fd18f", ls=(0, (6, 4)), lw=1.0)
-        ax.text(10, 5 + bh_ - 4, f"laser bed {LASER_BED_SHORT:g} x {LASER_BED_LONG:g} mm", fontsize=8, color="#8fd18f", va="bottom")
-        xmax, ymax = max(w, 10 + bw_), max(h, 10 + bh_)
     ax.set_xlim(0, xmax); ax.set_ylim(ymax, 0)
     _axes(ax)
     fig.tight_layout()
@@ -754,9 +811,13 @@ def draw_preview(path, pieces, detailed):
 def make(out, name="six-finger"):
     os.makedirs(out, exist_ok=True)
     pieces, info = build()
-    for view, detailed in (("detailed", True), ("outline", False)):
-        for ext, fn in (("svg", write_svg), ("pdf", write_pdf), ("dxf", write_dxf)):
-            fn(os.path.join(out, f"{name}-{view}.{ext}"), pieces, detailed)
+    for old in os.listdir(out):                              # extra sheets left from other settings
+        if re.fullmatch(re.escape(name) + r"-outline\d\.(svg|pdf|dxf)", old):
+            os.remove(os.path.join(out, old))
+    for ext, fn in (("svg", write_svg), ("pdf", write_pdf), ("dxf", write_dxf)):
+        fn(os.path.join(out, f"{name}-detailed.{ext}"), pieces, True)
+        for k in range(len(nest_sheets(pieces))):            # sheet 2 is ...-outline2, and so on
+            fn(os.path.join(out, f"{name}-outline{k + 1 if k else ''}.{ext}"), pieces, False, k)
     draw_preview(os.path.join(out, "preview-detailed.svg"), pieces, True)
     draw_preview(os.path.join(out, "preview-outline.svg"), pieces, False)
     import six_inflate
