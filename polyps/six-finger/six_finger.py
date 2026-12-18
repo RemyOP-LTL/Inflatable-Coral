@@ -39,6 +39,7 @@ SEAM = 12.0                 # seam allowance
 NOTCH_DEPTH = 6.0           # V match marks on the finger seams (0 = none)
 TAB_SIZE = 12.0
 TAB_LENGTH = 12.0
+STRING_HOLE = 4.0           # hole in the middle of the star for the 3D-printed string anchor (diameter; 0 = none)
 TABS_HALF_SEAM = 3.0        # tabs along each side seam edge of a half
 FABRIC_WIDTH = 1470.0
 LASER_BED_SHORT = 609.6
@@ -46,7 +47,7 @@ LASER_BED_LONG = 914.4
 NEST_GAP = 3.0
 
 NAMES = ["HEIGHT", "DIAMETER_BOTTOM", "MID_HEIGHT", "MID_DIAMETER", "DIAMETER_TOP", "FINGER_LENGTH", "FINGER_TIP_WIDTH", "WEB_ROUND",
-         "SEAM", "NOTCH_DEPTH", "TAB_SIZE", "TAB_LENGTH", "TABS_HALF_SEAM", "FABRIC_WIDTH", "LASER_BED_SHORT",
+         "SEAM", "NOTCH_DEPTH", "TAB_SIZE", "TAB_LENGTH", "TABS_HALF_SEAM", "STRING_HOLE", "FABRIC_WIDTH", "LASER_BED_SHORT",
          "LASER_BED_LONG", "NEST_GAP"]
 
 
@@ -496,6 +497,11 @@ def build():
         d = np.array([math.cos(a), -math.sin(a)])
         valleys.append((d * c, d))
     pc, cut, outline, w, nn = finish_piece("star", np.array(keep), arms, range(1, 7), valleys, [])
+    if STRING_HOLE > 0:                                            # after the outline: the first cut line is taken as the outline
+        if STRING_HOLE > c:
+            raise SystemExit(f"The string hole must be {c:.0f} mm or less.")
+        a = np.linspace(0, 2 * math.pi, 73)
+        pc.add("cut", STRING_HOLE / 2 * np.column_stack([np.cos(a), np.sin(a)]))
     pieces.append(pc); parts.append(("star", cut)); warn += w; n_notch += nn
 
     for name, cut in parts:
@@ -530,7 +536,8 @@ def report(info):
     if "inflated" in info:
         z = info["inflated"]
         L.append(f"  Simulated inflated size         {z['height']:.0f} mm tall, {z['width']:.0f} mm across at the widest (fabric stretch in the simulation {100 * z['stretch']:.1f}%)")
-    L += [f"  Match notches                   {info['n_notch']}",
+    L += [f"  String hole                     " + (f"{STRING_HOLE:g} mm across, middle of the star" if STRING_HOLE > 0 else "none"),
+          f"  Match notches                   {info['n_notch']}",
           f"  Laser sheets                    {len(info['sheets'])} ({', '.join(f'{w:.0f} x {h:.0f} mm' for w, h in info['sheets'])}): " + ("fits" if info["fits_bed"] else "DOES NOT FIT"), ""]
     L += ["Checks:"] + (["  " + w for w in info["warnings"]] or ["  none"])
     return "\n".join(L)

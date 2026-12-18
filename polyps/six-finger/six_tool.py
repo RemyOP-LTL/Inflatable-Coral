@@ -40,6 +40,7 @@ FIELDS = [
     ("Seam", "FABRIC_WIDTH", "Fabric width (fit check)", "mm", 300, 3000, 10),
     ("Tabs", "TAB_SIZE", "Tab width", "mm", 6, 25, 1),
     ("Tabs", "TAB_LENGTH", "Tab length", "mm", 3, 60, 1),
+    ("String", "STRING_HOLE", "Hole in the middle of the star (0 = none)", "mm", 0, 40, 0.5),
     ("Tabs", "TABS_HALF_SEAM", "Each side seam edge", "tabs", 0, 12, 1),
     ("Laser sheet", "LASER_BED_SHORT", "Laser bed, short side (24 in)", "mm", 100, 3000, 0.1),
     ("Laser sheet", "LASER_BED_LONG", "Laser bed, long side (36 in)", "mm", 100, 4000, 0.1),
