@@ -35,8 +35,7 @@ LENGTH = 250.0              # height from the cuff line to the flat tip
 BASE_DIAMETER = 130.0       # at the cuff line (the tube fit)
 TIP_DIAMETER = 30.0         # ASSUMED. At the flat tip (sewn straight across, so the flat end is pi/2 times this wide)
 CUFF_HEIGHT = 50.0          # height of the cuff below the cuff line
-CUFF_IN_STRIP = 1           # 1 = the cuff is part of each half (it continues the cone and flares). 0 = separate band
-CUFF_DIAMETER = 130.0       # separate cuff only: diameter at its open end
+CUFF_IN_STRIP = 1           # 1 = the cuff is part of each half, with straight sides. 0 = separate cylinder band
 TWIST_ON = 0                # 1 = the two seams twist round the cone
 TWIST_DEG = 90.0            # ASSUMED. How far the seams turn between the cuff line and the tip, in degrees
 SEAM = 12.0                 # normal seam allowance (tip, and cuff band)
@@ -63,7 +62,7 @@ FABRIC_WIDTH = 1473.2       # ASSUMED usable fabric width, 58 in (bought in inch
 LASER_BED_SHORT = 609.6     # laser bed, short side (24 in)
 LASER_BED_LONG = 914.4      # laser bed, long side (36 in)
 
-NAMES = ["LENGTH", "BASE_DIAMETER", "TIP_DIAMETER", "CUFF_HEIGHT", "CUFF_IN_STRIP", "CUFF_DIAMETER", "TWIST_ON", "TWIST_DEG", "SEAM",
+NAMES = ["LENGTH", "BASE_DIAMETER", "TIP_DIAMETER", "CUFF_HEIGHT", "CUFF_IN_STRIP", "TWIST_ON", "TWIST_DEG", "SEAM",
          "UNDERLAP", "LAP_OVER", "FRILL_START", "FRILL_END_FROM_TIP", "FRILL_LENGTH", "FRINGE_WIDTH", "FRILL_WAVE", "FRILL_WAVE_LENGTH",
          "SACRIFICE_STRIP_WIDTH", "SACRIFICE_CONNECTOR_WIDTH", "SACRIFICE_CONNECTOR_LENGTH", "AIR_HOLE_DIAMETER", "AIR_HOLE_SPACING",
          "AIR_HOLE_OFFSET", "PIN_HOLE_DIAMETER", "PIN_SPACING", "TAB_COUNT", "TAB_SIZE", "TAB_LENGTH", "FABRIC_WIDTH", "LASER_BED_SHORT", "LASER_BED_LONG"]
@@ -99,6 +98,8 @@ class Cone:
             raise SystemExit("The tip is too small for this seam allowance on a cone this slender: make the tip wider or the allowance smaller.")
         self.twist = math.radians(TWIST_DEG) if TWIST_ON else 0.0
         self.mid = self.twist / 2 + math.pi / 2               # angle that is drawn pointing straight down the page
+        a = math.pi / 2 - (math.pi / 2 - self.mid) * self.sing
+        self.down = np.array([math.cos(a), math.sin(a)])       # "straight down the cuff": out from the apex, through the middle of half 1's cuff line
         ext = 2.5 * (SEAM + 30.0) / self.k                    # extra height past both ends (generous: twisted edges cross the end arcs at a slant), trimmed off later
         self.zg = np.linspace(self.zmin - ext, min(self.L + ext, self.L + (self.rho(self.L) - 4) / self.k), 1600)
         P = self.flat(self.theta_a(self.zg), self.zg)
@@ -118,25 +119,29 @@ class Cone:
         Nb *= np.where((Nb * ahead).sum(axis=1, keepdims=True) >= 0, 1.0, -1.0)
         self.Nn = {0: N, 1: Nb}
         kap = np.abs(np.gradient(np.unwrap(np.arctan2(self.T[:, 1], self.T[:, 0]))) / np.maximum(np.gradient(s), 1e-9))
-        self.kappa = float(kap.max())                         # tightest curve of a stitch line (0 for straight seams)
+        self.kappa = float(kap[self.zg > 3].max())            # tightest curve of a stitch line (0 for straight seams)
         self.s_total = float(np.interp(self.L, self.zg, self.sg))
 
     def radius(self, z):
-        return self.r0 + (self.r1 - self.r0) * np.asarray(z) / self.L
+        return self.r0 + (self.r1 - self.r0) * np.maximum(np.asarray(z), 0) / self.L     # the cuff stays at the cuff line size
 
     def rho(self, z):
         return (self.r0 - np.asarray(z) * (self.r0 - self.r1) / self.L) / self.sing
 
     def theta_a(self, z):
         """Angle round the cone of the under-edge seam (A) at height z. The fringe seam (B) is half a turn further."""
-        return self.twist * np.asarray(z, dtype=float) / self.L
+        return self.twist * np.maximum(np.asarray(z, dtype=float), 0) / self.L           # no twist in the cuff
 
     def phi(self, theta):
         return math.pi / 2 - (np.asarray(theta) - self.mid) * self.sing
 
     def flat(self, theta, z):
-        rho, phi = self.rho(z), self.phi(theta)
-        return np.column_stack([np.atleast_1d(rho * np.cos(phi)), np.atleast_1d(rho * np.sin(phi))])
+        """Flat position. Above the cuff line this is the unrolled cone. Below it, the cuff line is carried straight down, so the
+        cuff has straight sides and every ring round it is as long as the cuff line."""
+        z = np.asarray(z, dtype=float)
+        rho, phi = self.rho(np.maximum(z, 0)), self.phi(theta)
+        p = np.column_stack([np.atleast_1d(rho * np.cos(phi)), np.atleast_1d(rho * np.sin(phi))])
+        return p + self.down * np.atleast_1d(np.maximum(-z, 0))[:, None]
 
     def s_of_z(self, z):
         return float(np.interp(z, self.zg, self.sg))
@@ -233,37 +238,13 @@ def fringe(length, n, F):
 
 
 # ----------------------------------------------------------------------------- build
-def annulus(r_in, r_out):
-    return Point(0, 0).buffer(r_out, 720).difference(Point(0, 0).buffer(r_in, 720))
-
-
 def cuff_band(warn):
-    """The separate cuff: one band (a cylinder or a short cone), one side seam, allowance on the sides and top, none on the open end."""
-    rb, rt, H = CUFF_DIAMETER / 2, BASE_DIAMETER / 2, CUFF_HEIGHT
-    if rb < 10 or H < 5:
-        raise SystemExit("The separate cuff needs a height of at least 5 mm and a diameter of at least 20 mm.")
-    l = math.hypot(H, rt - rb)
-    if abs(rt - rb) < 0.05:
-        w = 2 * math.pi * rt
-        stitch = np.array([[0, H], [0, 0], [w, 0], [w, H]])                 # y = 0 is the top (sewn to the halves)
-        cut = np.array([[-SEAM, -SEAM], [w + SEAM, -SEAM], [w + SEAM, H], [-SEAM, H], [-SEAM, -SEAM]])
-    else:
-        ang = 2 * math.pi * abs(rt - rb) / l
-        R_t = rt * l / abs(rt - rb)
-        R_b = rb * l / abs(rt - rb)
-        a = np.linspace(-ang / 2, ang / 2, 240) + math.pi / 2
-        top = np.column_stack([R_t * np.cos(a), R_t * np.sin(a)])
-        bot = np.column_stack([R_b * np.cos(a), R_b * np.sin(a)])
-        sew_poly = Polygon(np.vstack([top, bot[::-1]]))
-        lim = Point(0, 0).buffer(R_b, 720)
-        body = sew_poly.buffer(SEAM, join_style=2)
-        body = body.difference(lim) if R_b < R_t else body.intersection(lim)     # nothing past the open end
-        if body.geom_type != "Polygon":
-            body = max(body.geoms, key=lambda g: g.area)
-        stitch = np.vstack([bot[0], top, bot[-1]])
-        cut = np.array(body.exterior.coords)
-        if R_b < R_t:                                                      # keep the top (sewn) edge at the top of the page
-            stitch, cut = stitch * np.array([1, -1]), cut * np.array([1, -1])
+    """The separate cuff: a true cylinder at the cuff line diameter. One side seam, allowance on the sides and top, none on the open end."""
+    w, H = math.pi * BASE_DIAMETER, CUFF_HEIGHT
+    if H < 5:
+        raise SystemExit("The separate cuff needs a height of at least 5 mm.")
+    stitch = np.array([[0, H], [0, 0], [w, 0], [w, H]])                     # y = 0 is the top (sewn to the halves)
+    cut = np.array([[-SEAM, -SEAM], [w + SEAM, -SEAM], [w + SEAM, H], [-SEAM, H], [-SEAM, -SEAM]])
     pc = Piece("cuff")
     pc.add("cut", cut)
     pc.add("sew", stitch)                                                  # sides and top only: the open end is not sewn
@@ -292,8 +273,12 @@ def build():
     a_line = c.at(0, s_all, -UNDERLAP)
     b_line = c.at(1, s_all, LAP_OVER)
     r_in = float(c.rho(LENGTH)) - SEAM
-    r_out = float(c.rho(c.zmin)) + (0.0 if c.built_in else SEAM)
-    body = Polygon(np.vstack([a_line, b_line[::-1]])).buffer(0).intersection(annulus(r_in, r_out))
+    body = Polygon(np.vstack([a_line, b_line[::-1]])).buffer(0)
+    if c.built_in:                                  # bottom edge: the cuff line, moved straight down by the cuff height
+        body = body.intersection(Point(*(c.down * CUFF_HEIGHT)).buffer(float(c.rho(0)), 720))
+    else:
+        body = body.intersection(Point(0, 0).buffer(float(c.rho(0)) + SEAM, 720))
+    body = body.difference(Point(0, 0).buffer(r_in, 720))
     if body.geom_type != "Polygon":
         body = max(body.geoms, key=lambda g: g.area)
     # --- tabs on the under edge, evenly spaced from the bottom edge to the tip stitch line
@@ -396,7 +381,7 @@ def build():
     info = dict(warnings=warn, F=FRILL_LENGTH, strand=strand, n_slits=n, s0=s0, s1=s1, frill_len=flen, seam_total=c.s_total,
                 turns=abs(c.twist) / (2 * math.pi), half_angle=math.degrees(math.asin(c.sing)), bbox=(float(size[0]), float(size[1])),
                 tight=(sides[0], sides[1]), n_air=n_air, n_pin=n_pin_st, tip_flat=math.pi * TIP_DIAMETER / 2,
-                d_open=2 * float(c.radius(c.zmin)) if c.built_in else CUFF_DIAMETER, pieces=len(pieces))
+                d_open=BASE_DIAMETER, pieces=len(pieces))
     cut = Polygon(loop)
     sheets = nest_sheets(cut, pieces)
     info["sheets"] = [_size(group) for group in sheets]
@@ -421,8 +406,8 @@ def report(info):
           f"  Tabs (each half)              " + (f"{int(round(TAB_COUNT))} on the under edge, {TAB_SIZE:g} x {TAB_LENGTH:g} mm" if TAB_COUNT >= 0.5 else "none"),
           f"  Air holes (each half)         " + (f"{info['n_air']} of {AIR_HOLE_DIAMETER:g} mm, {AIR_HOLE_OFFSET:g} mm from the stitch line" if info["n_air"] else "none"),
           f"  Pin holes                     " + (f"{info['n_pin']} stations on each stitch line (groups of 1, 2, 3), {PIN_HOLE_DIAMETER:g} mm" if info["n_pin"] else "none"),
-          "  Cuff                          " + (f"part of each half, {CUFF_HEIGHT:g} mm tall, {info['d_open']:.0f} mm across at the open end"
-                                              if CUFF_IN_STRIP else f"separate band {CUFF_HEIGHT:g} mm tall, {CUFF_DIAMETER:g} mm at the open end, {BASE_DIAMETER:g} mm at the top"),
+          "  Cuff                          " + (f"part of each half, {CUFF_HEIGHT:g} mm tall, straight sides, {info['d_open']:.0f} mm across"
+                                              if CUFF_IN_STRIP else f"separate cylinder band {CUFF_HEIGHT:g} mm tall, {BASE_DIAMETER:g} mm across"),
           ""]
     L[-1:-1] = [f"  Laser sheets                    {len(info['sheets'])} ({', '.join(f'{w:.0f} x {h:.0f} mm' for w, h in info['sheets'])}): " + ("fits" if info["fits_bed"] else "DOES NOT FIT")]
     L += ["Checks:"] + (["  " + w for w in info["warnings"]] or ["  none"])
@@ -646,7 +631,7 @@ def draw_picture(path, c, info):
     fig = plt.figure(figsize=(8, 9.5), facecolor=BG)
     ax = fig.add_axes([0, 0, 1, 1], facecolor=BG)
     Q, greys, n_body = cone_3d.mesh(c, info["F"], info["strand"], info["n_slits"], FRILL_WAVE, FRILL_WAVE_LENGTH, info["s0"], info["s1"],
-                                    CUFF_HEIGHT, CUFF_DIAMETER)
+                                    CUFF_HEIGHT)
     cone_3d.write_mesh(os.path.splitext(path)[0] + ".bin", Q, greys)     # the same patches, for spinning in the page
     cone_3d.draw(ax, Q, greys, n_body)
     fig.savefig(path, dpi=130, facecolor=BG)

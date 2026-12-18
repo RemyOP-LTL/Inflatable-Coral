@@ -17,16 +17,13 @@ def _smooth(t):
     return t * t * (3 - 2 * t)
 
 
-def mesh(c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, cuff_d, seed=11):
+def mesh(c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, seed=11):
     """Every patch of the worm in 3D: (corners (n, 4, 3), grey level per patch (n,), how many of them are the body)."""
     rng = np.random.default_rng(seed)
     z_lo = -cuff_h
     nz, nt = 200, 220
     zg = np.linspace(z_lo, c.L, nz)
-    if c.built_in:
-        R = np.asarray(c.radius(zg), float)
-    else:
-        R = np.where(zg >= 0, c.radius(np.maximum(zg, 0)), cuff_d / 2 + (c.r0 - cuff_d / 2) * (zg + cuff_h) / max(cuff_h, 1e-6))
+    R = np.asarray(c.radius(zg), float)
     pinch = max(30.0, 2.6 * c.r1)                                        # the tip closes into a flat seam over this height
     top_dir = float(c.theta_a(c.L))                                      # the flat seam runs from one side seam to the other
     e1 = np.array([math.cos(top_dir), math.sin(top_dir), 0.0])

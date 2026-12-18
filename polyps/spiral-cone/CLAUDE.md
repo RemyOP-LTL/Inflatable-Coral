@@ -9,7 +9,7 @@ The "cone worm" polyp: flat pattern tool and Mac app (`~/Applications/Cone Worm.
 - Each half: fringe edge (stitch line, a few mm of lap, then wavy round-ended strands with a cut-off sacrificial strip) and under edge (underlap inside, tiny air holes that blow the other half's fringe).
 - **Tip:** sewn last, straight across like a pillowcase, seam allowance turned in.
 - **Seams:** straight or twisted (switch + twist in degrees, greyed out when off).
-- **Cuff:** part of each half (default), or a separate band with its own height and open-end diameter.
+- **Cuff (Remy, 2026-12-18):** straight sides at the cuff line diameter. Built into each half (default): the sides run straight down, so every ring is the cuff line size, though one flat piece cannot be an exact cylinder under a cone (a slight ripple at the cuff line is possible; untested). Separate cuff: a true cylinder band.
 - **Tabs (Remy, 2026-12-18):** 4 square tabs (12 x 12 mm) sticking out of the under edge of each half, evenly spaced; count and size are settings.
 - **Alignment:** pin holes on both stitch lines at matching places, in groups of 1, 2, 3. Suggested with wash-away basting tape.
 

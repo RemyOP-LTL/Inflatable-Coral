@@ -33,7 +33,6 @@ FIELDS = [
     ("Cone shape", "TIP_DIAMETER", "Flat tip diameter", "mm", 10, 150, 1),
     ("Cuff", "CUFF_HEIGHT", "Cuff height", "mm", 10, 150, 5),
     ("Cuff", "CUFF_IN_STRIP", "Separate cuff", "toggle", 0, 1, 1),
-    ("Cuff", "CUFF_DIAMETER", "Open end diameter (separate cuff)", "mm", 40, 320, 1),
     ("Seams", "TWIST_ON", "Twisted seams", "toggle", 0, 1, 1),
     ("Seams", "TWIST_DEG", "Twist, cuff line to tip", "deg", -360, 360, 5),
     ("Seams", "UNDERLAP", "Underlap (holed half, inside)", "mm", 3, 30, 1),
@@ -387,7 +386,7 @@ PAGE = r"""<!doctype html>
     <div id="sections"></div>
   </div>
   <div class="results">
-    <div class="card"><h2>Cross-section <span class="derived">Drag the points: the tip (height and width), the cuff line (width), the cuff bottom (height, and width if the cuff is separate) and the two orange squares (where the frill starts and ends). The numbers on the left follow, and it rebuilds when you let go.</span></h2>
+    <div class="card"><h2>Cross-section <span class="derived">Drag the points: the tip (height and width), the cuff line (width), the cuff bottom (height) and the two orange squares (where the frill starts and ends). The numbers on the left follow, and it rebuilds when you let go.</span></h2>
       <svg id="xs" viewBox="0 0 640 520" preserveAspectRatio="xMidYMid meet"></svg></div>
     <div class="card" id="card"><h2>Pattern <span id="busy" class="derived"></span></h2>
       <div id="warnings"></div>
@@ -444,13 +443,13 @@ function sync() {
   greyOut(); drawProfile();
 }
 function greyOut() {                 // boxes that do nothing right now are greyed out
-  const grey = {TWIST_DEG: !vals.TWIST_ON, CUFF_DIAMETER: vals.CUFF_IN_STRIP === 1};
+  const grey = {TWIST_DEG: !vals.TWIST_ON};
   for (const [name, off] of Object.entries(grey)) { const el = $('n-' + name); if (el) { el.disabled = off; el.closest('.field').style.opacity = off ? .4 : 1; } }
 }
 // ---- cross-section: drag the points to shape the cone, the cuff and where the frill runs
 function xsPts(v) {
   const rTip = v.TIP_DIAMETER / 2, rBase = v.BASE_DIAMETER / 2;
-  const rOpen = v.CUFF_IN_STRIP === 1 ? rBase + (rBase - rTip) * v.CUFF_HEIGHT / v.LENGTH : v.CUFF_DIAMETER / 2;
+  const rOpen = rBase;        // the cuff is always straight
   return {open: [-v.CUFF_HEIGHT, rOpen], base: [0, rBase], tip: [v.LENGTH, rTip]};
 }
 function xsGeom(v) {
@@ -495,7 +494,7 @@ $('xs').addEventListener('pointermove', e => {
   const clamp = (x, a, b) => Math.round(Math.min(Math.max(x, a), b));
   if (xsDrag === 'tip') { vals.LENGTH = clamp(z, 60, 800); vals.TIP_DIAMETER = clamp(d, 10, vals.BASE_DIAMETER - 5); }
   else if (xsDrag === 'base') vals.BASE_DIAMETER = clamp(d, Math.max(50, vals.TIP_DIAMETER + 5), 300);
-  else if (xsDrag === 'open') { vals.CUFF_HEIGHT = clamp(-z, 10, 150); if (vals.CUFF_IN_STRIP !== 1) vals.CUFF_DIAMETER = clamp(d, 40, 320); }
+  else if (xsDrag === 'open') { vals.CUFF_HEIGHT = clamp(-z, 10, 150); }
   else if (xsDrag === 'f1') vals.FRILL_START = clamp(z, 0, vals.LENGTH - vals.FRILL_END_FROM_TIP - 20);
   else if (xsDrag === 'f2') vals.FRILL_END_FROM_TIP = clamp(vals.LENGTH - z, 0, vals.LENGTH - vals.FRILL_START - 20);
   sync(); refreshBtn();
