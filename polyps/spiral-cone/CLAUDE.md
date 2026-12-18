@@ -24,7 +24,8 @@ The "cone worm" polyp: flat pattern tool and Mac app (`~/Applications/Cone Worm.
 Tip diameter 30 mm, lap past stitch line 5 mm, underlap 12 mm, frill from 30 mm up to 20 mm below the tip, strand length 60 mm, air holes 0.5 mm every 6 mm at 9 mm from the stitch line, pin stations every 40 mm, twist 90 degrees. Fabric width 58 in.
 
 ## Checked (2026-12-16)
-- Outline is a clean closed loop for straight, twisted (90, 150, 180 degrees), both cuff types and several sizes. With the sacrificial strip set to 0 the doubled slits make it touch itself, as intended for the laser.
+- Outline is a clean closed loop for straight, twisted (90, 150, 180 degrees), both cuff types and several sizes.
+- **Fringe slits are single lines (Remy, 2026-12-18):** each slit is cut once, in all the tools with a fringe. It was traced twice before, which took too long on the laser.
 - Laser PDF: black, 0.001 in lines, no fill or text. DXF in mm, all cut lines closed.
 - Page tried in a browser: dragging a point, twist switch, rebuild. The Save window and the Mac app window were not re-tried.
 

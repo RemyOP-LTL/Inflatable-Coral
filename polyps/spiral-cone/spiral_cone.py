@@ -189,7 +189,8 @@ class Piece:
 # ----------------------------------------------------------------------------- the fringe, drawn flat as a strip
 def fringe(length, n, F):
     """The fringe in strip coordinates: x along the seam (0..length), y out from where the slits start (0..F, strip beyond).
-    Returns (outer path from (0, 0) to (length, 0), list of closed gap loops). Same construction as the sea anemone frill."""
+    Returns (outer path from (0, 0) to (length, 0), list of closed gap loops, list of open slit lines). Same construction as the
+    sea anemone frill: every slit between two strands is ONE open line, so the laser cuts it once."""
     strand = length / n
     r_end = strand / 2
     y_e = F - r_end
@@ -210,13 +211,12 @@ def fringe(length, n, F):
     def arc(j, a0, a1, m=10):
         return [[cxs[j] + r_end * math.cos(a), y_e + r_end * math.sin(a)] for a in np.linspace(a0, a1, m)]
     holes = []
+    slits = [curve(k) for k in range(1, n)]
     if SACRIFICE_STRIP_WIDTH <= 0:
         path = curve(0)
         for j in range(n):
             path += arc(j, math.pi, 0.0, 28)
-            c = curve(j + 1)
-            path += (c[::-1] + c) if j < n - 1 else c[::-1]          # each slit down and back up (doubled)
-        return path, holes
+        return path + curve(n)[::-1], holes, slits
     cw, gap, sw = SACRIFICE_CONNECTOR_WIDTH, SACRIFICE_CONNECTOR_LENGTH, SACRIFICE_STRIP_WIDTH
     if cw <= 0 or gap <= 0:
         raise SystemExit("The sacrificial strip's bridges need a width and a length above zero (or set the strip width to 0).")
@@ -231,10 +231,9 @@ def fringe(length, n, F):
     path += [[cxs[n - 1] + d, y_s], [cxs[n - 1] + d, y_c]] + arc(n - 1, a_r, 0.0) + curve(n)[::-1]
     for j in range(n - 1):
         h = [[cxs[j] + d, y_s], [cxs[j] + d, y_c]] + arc(j, a_r, 0.0)
-        h += curve(j + 1)[::-1] + curve(j + 1)
         h += arc(j + 1, math.pi, math.pi - a_r) + [[cxs[j + 1] - d, y_c], [cxs[j + 1] - d, y_s], [cxs[j] + d, y_s]]
         holes.append(h)
-    return path, holes
+    return path, holes, slits
 
 
 # ----------------------------------------------------------------------------- build
@@ -298,7 +297,7 @@ def build():
     if body.interiors:
         warn.append("The half's outline touches itself. Use less twist, a smaller underlap or a wider tip.")
     # --- the fringe, mapped onto edge B and spliced into the outline
-    path, holes = fringe(flen, n, FRILL_LENGTH)
+    path, holes, slits = fringe(flen, n, FRILL_LENGTH)
 
     def to_flat(strip):
         q = densify(strip)
@@ -321,7 +320,7 @@ def build():
     loop = np.vstack([loop, loop[0]])
     half = Piece("half")
     half.add("cut", loop)
-    for hp in holes:
+    for hp in holes + slits:
         half.add("cut", to_flat(hp))
     # --- air holes on the under edge, under the other half's fringe
     n_air = 0
