@@ -38,7 +38,8 @@ SET = dict(
     GUIDE=1,                    # string guides: 0 = none (polyp-5-taper), 1 = tabs, 2 = continuous tunnel
     TAB_SEAMS=2,                # tabs on: 1 = inner seam only, 2 = both seams of each finger
     TUNNEL_WIDTH=0.25 * IN,
-    TAB_LENGTH=0.375 * IN,
+    TAB_WIDTH=0.375 * IN,
+    TAB_OUT=0.25 * IN,          # "tab length": how far a tab sticks out past the seam allowance
     TAB_COUNT=0,                # 0 = automatic: about one every TAB_SPACING, never fewer than 3
     TAB_SPACING=3.0 * IN,
     TAB_MARGIN=1.0 * IN,
@@ -51,11 +52,11 @@ SET = dict(
 )
 NAMES = list(SET)
 LENGTHS = ["TUBE_DIAMETER", "EASE", "CUFF_HEIGHT", "FINGER_LENGTH", "TURN_LENGTH", "SEAM", "HEM", "TUNNEL_WIDTH",
-           "TAB_LENGTH", "TAB_SPACING", "TAB_MARGIN"]
+           "TAB_WIDTH", "TAB_OUT", "TAB_SPACING", "TAB_MARGIN"]
 
 # these geometry values (inches) are filled in by configure(); the inflation view reads them too
 TUBE_DIAMETER = EASE = CUFF_HEIGHT = FINGER_LENGTH = TURN_LENGTH = SEAM = HEM = 0.0
-TUNNEL_WIDTH = TAB_LENGTH = TAB_SPACING = TAB_MARGIN = 0.0
+TUNNEL_WIDTH = TAB_WIDTH = TAB_OUT = TAB_SPACING = TAB_MARGIN = 0.0
 SCALE, SPLAY, TAPER_FULLNESS, TUNNEL, TAB_COUNT, TAB_SEAMS = 1.0, 45.0, 0.6, 0, 0, 2
 FINGERS = THUMBS = 5
 CIRC = W0 = TRI_DEPTH = TUNNEL_SEAM = THUMB_LENGTH = 0.0
@@ -72,7 +73,7 @@ def configure(values=None):
         raise SystemExit("Fingers must be between 3 and 8.")
     if v["SCALE"] <= 0:
         raise SystemExit("Scale must be more than 0.")
-    if min(v["NOTCH_SPACING"], v["CUFF_HEIGHT"], v["SEAM"], v["TUNNEL_WIDTH"], v["TAB_LENGTH"], v["TAB_SPACING"], v["TURN_LENGTH"]) <= 0:
+    if min(v["NOTCH_SPACING"], v["CUFF_HEIGHT"], v["SEAM"], v["TUNNEL_WIDTH"], v["TAB_WIDTH"], v["TAB_OUT"], v["TAB_SPACING"], v["TURN_LENGTH"]) <= 0:
         raise SystemExit("Cuff height, turn length, seam allowance and the tab sizes must be more than 0.")
     if v["TUBE_DIAMETER"] < 20 or v["FINGER_LENGTH"] <= v["TURN_LENGTH"]:
         raise SystemExit("The tube must be at least 20 mm, and the finger longer than the turn length.")
@@ -212,9 +213,9 @@ def outer_tab_centres():
 def tab_pieces():
     """The bit of sewing line under each tab: inner seam first, then the outer seam."""
     inner = LineString(tunnel_path())
-    out = [substring(inner, c - TAB_LENGTH / 2, c + TAB_LENGTH / 2) for c in tab_centres()]
+    out = [substring(inner, c - TAB_WIDTH / 2, c + TAB_WIDTH / 2) for c in tab_centres()]
     outer = LineString(outer_path())
-    out += [substring(outer, outer.length - c - TAB_LENGTH / 2, outer.length - c + TAB_LENGTH / 2) for c in outer_tab_centres()]
+    out += [substring(outer, outer.length - c - TAB_WIDTH / 2, outer.length - c + TAB_WIDTH / 2) for c in outer_tab_centres()]
     return out
 
 
@@ -235,7 +236,7 @@ def cut_line():
         cut = cut.union(wide.buffer(0))
     elif TUNNEL == 1:
         for t in tab_pieces():
-            cut = cut.union(t.buffer(TUNNEL_SEAM, cap_style=2, join_style=2, mitre_limit=3.0, single_sided=True).buffer(0))
+            cut = cut.union(t.buffer(SEAM + TAB_OUT, cap_style=2, join_style=2, mitre_limit=3.0, single_sided=True).buffer(0))
     if cut.geom_type != "Polygon":
         raise SystemExit("The cut outline falls apart with these sizes.")
     return np.array(cut.exterior.coords)

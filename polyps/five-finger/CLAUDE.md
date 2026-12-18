@@ -8,6 +8,7 @@ The **original** five-finger polyp (design `polyp-5-taper`) as its own pattern a
 - 9.5 mm (3/8 in) seam allowance. Slash from the bottom of the V up to the crotch dot.
 - Sewing order: see `../fabric-pattern/README.md`, "How to sew it". 10 pieces, 5 long finger seams, 5 seams between fingers, then the hem.
 - **Relief notches (2026-12-17, Remy: about bunching during motion, more than alignment):** deep V cuts in the seam allowance, `NOTCH_DEPTH` 7.5 mm (leaves 2 mm to the stitching; never closer than 1.5 mm, or into the cord tunnel), about every `NOTCH_SPACING` 20 mm along the finger and top edges, plus crotch and hem-fold marks. About 28 per piece (26 with tabs; none cut into a tab). All single. 0 = none. This goes past the old "no deeper than 1/4 in" in `../fabric-pattern/README.md`. The sewing line is unchanged. Remy: the laser seals the cut edges, so fraying is not a concern. Not tried on fabric.
+- Tab size (2026-12-18): `TAB_WIDTH` along the seam, `TAB_OUT` ("Tab length" on the page) how far it sticks out past the allowance. The cord pocket stitch line is still `TUNNEL_WIDTH` from the sewing line.
 - String guides (`GUIDE`): 1 short tabs (default since 2026-12-18), 0 none (plain `polyp-5-taper`), 2 continuous tunnel. `TAB_SEAMS` 2 = tabs on both seams of each finger (default, Remy's request), 1 = inner seam only (the original). Outer seam tabs run from the tip to the crotch level, none on the cuff.
 
 ## Files
