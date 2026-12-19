@@ -35,14 +35,13 @@ FIELDS = [
     ("Cuff", "CUFF_IN_STRIP", "Separate cuff", "toggle", 0, 1, 1),
     ("Seams", "TWIST_ON", "Twisted seams", "toggle", 0, 1, 1),
     ("Seams", "TWIST_DEG", "Twist, cuff line to tip", "deg", -360, 360, 5),
-    ("Seams", "UNDERLAP", "Underlap (holed half, inside)", "mm", 3, 30, 1),
-    ("Seams", "LAP_OVER", "Fringe half past the stitch line", "mm", 1, 20, 0.5),
-    ("Seams", "SEAM", "Tip and cuff seam allowance", "mm", 6, 25, 1),
+    ("Seams", "SEAM", "Seam allowance", "mm", 6, 25, 1),
     ("Seams", "FABRIC_WIDTH", "Fabric width (fit check)", "in", 20, 120, 1),
     ("Laser sheet", "LASER_BED_SHORT", "Laser bed, short side (24 in)", "mm", 100, 3000, 0.1),
     ("Laser sheet", "LASER_BED_LONG", "Laser bed, long side (36 in)", "mm", 100, 4000, 0.1),
     ("Frill", "FRILL_START", "Frill starts at (up from cuff line)", "mm", 0, 600, 5),
     ("Frill", "FRILL_END_FROM_TIP", "Frill ends at (distance from tip)", "mm", 0, 600, 5),
+    ("Frill", "FRILL_BAND", "Solid band before the slits", "mm", 0, 15, 0.5),
     ("Frill", "FRILL_LENGTH", "Fringe strand length", "mm", 15, 150, 5),
     ("Frill", "FRINGE_WIDTH", "Fringe strand width", "mm", 3, 25, 0.5),
     ("Frill", "FRILL_WAVE", "Fringe wave height (0 = straight)", "mm", 0, 10, 0.5),
@@ -53,11 +52,9 @@ FIELDS = [
     ("Air holes", "AIR_HOLE_DIAMETER", "Hole diameter (0 = none)", "mm", 0, 3, 0.1),
     ("Air holes", "AIR_HOLE_SPACING", "Hole spacing", "mm", 2, 40, 0.5),
     ("Air holes", "AIR_HOLE_OFFSET", "Distance from the stitch line", "mm", 3, 40, 0.5),
-    ("Tabs", "TAB_COUNT", "Tabs on the non-frill edge (0 = none)", "", 0, 12, 1),
+    ("Tabs", "TAB_COUNT", "Tabs along each side edge (0 = none)", "", 0, 12, 1),
     ("Tabs", "TAB_SIZE", "Tab width", "mm", 4, 30, 1),
     ("Tabs", "TAB_LENGTH", "Tab length", "mm", 3, 40, 1),
-    ("Alignment", "PIN_HOLE_DIAMETER", "Pin hole diameter (0 = none)", "mm", 0, 4, 0.5),
-    ("Alignment", "PIN_SPACING", "Pin station spacing", "mm", 15, 150, 5),
 ]
 DEFAULTS = {k: getattr(S, k) for k in S.NAMES}
 PAGE_DEFAULTS = dict(DEFAULTS, FABRIC_WIDTH=round(DEFAULTS["FABRIC_WIDTH"] / 25.4, 3))   # the page shows fabric width in inches
@@ -371,7 +368,7 @@ PAGE = r"""<!doctype html>
   .sw { display:inline-flex; align-items:center; gap:6px; font-weight:400; } .sw input { position:absolute; opacity:0; } .sw .track { width:36px; height:20px; border-radius:10px; background:var(--line); position:relative; transition:.15s; } .sw .track::after { content:''; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:.15s; } .sw input:checked + .track { background:var(--accent); } .sw input:checked + .track::after { left:18px; }
   .derived { font-size:13px; color:var(--mute); }
 </style></head><body>
-<header><h1>Cone worm</h1><span class="derived">Cone worm in two identical halves with built-in fringe. Sizes in millimetres. Type them, press Rebuild, pick Detailed or Laser cut, save the PDF for the laser.</span>
+<header><h1>Cone worm</h1><span class="derived">Cone worm: two identical halves with a separate frill in each side seam. Sizes in millimetres. Type them, press Rebuild, pick Detailed or Laser cut, save the PDF for the laser.</span>
   <span id="ver" class="derived" style="margin-left:auto"></span>
   <button id="refresh-btn" title="Load the newest version of the tool (anything Claude changed or pushed)">Refresh tool</button>
   <span id="refresh-msg" class="derived"></span></header>
@@ -392,7 +389,7 @@ PAGE = r"""<!doctype html>
       <div id="warnings"></div>
       <div class="seg"><button id="v-detailed" class="on" type="button">Detailed</button><button id="v-outline" type="button">Laser cut</button></div>
       <img id="pic" alt="">
-      <div id="pic3dbox"><div class="viewer3d"><canvas id="gl3d" title="Drag to spin, scroll to zoom, double-click to reset"></canvas><img id="pic3d" alt="" style="display:none"></div><p class="derived"><b>Drag to spin, scroll to zoom, double-click to reset.</b> The finished cone, inflated: a picture, not a simulation. Two halves lapped together, the flat tip sewn straight across, and each half's fringe blown out over the other. No motion.</p></div>
+      <div id="pic3dbox"><div class="viewer3d"><canvas id="gl3d" title="Drag to spin, scroll to zoom, double-click to reset"></canvas><img id="pic3d" alt="" style="display:none"></div><p class="derived"><b>Drag to spin, scroll to zoom, double-click to reset.</b> The finished cone, inflated: a picture, not a simulation. Two halves with a frill sandwiched in each side seam, the flat tip sewn straight across. No motion.</p></div>
       <p id="dlhelp" class="derived"></p>
       <p><a id="pdf" href="#">Save PDF</a> &nbsp; <a id="dxf" href="#">Save DXF</a> &nbsp; <a id="svg" href="#">Save SVG</a></p>
       <div id="dlmsg" class="derived"></div>
@@ -539,7 +536,7 @@ async function run() {
 // Downloads: name and save a snapshot of the built pattern first (the name goes into the file name)
 let wantExt = '';
 const HELP = {detailed: 'Exports every line shown (cut, stitch lines, cuff line, labels), true size in mm, no scales or grid.',
-              outline: 'Exports only the cut lines the laser follows (outlines, fringe gaps, air and pin holes), true size in mm, no scales or grid.'};
+              outline: 'Exports only the cut lines the laser follows (outlines, fringe slits and gaps, air holes), true size in mm, no scales or grid.'};
 // ---- the spinnable 3D view (plain WebGL, nothing to install or download)
 const G3 = {az: -62, el: 20, zoom: 1, n: 0, key: '', gl: null};
 function init3d() {

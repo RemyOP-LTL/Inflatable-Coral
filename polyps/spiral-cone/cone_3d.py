@@ -2,7 +2,7 @@
 
 What it shows:
   * The cone at the radius the pattern gives (cuff included), with the flat tip sewn straight across and the allowance inside.
-  * The two lap seams as darker lines (straight, or twisted).
+  * The two side seams as darker lines (straight, or twisted).
   * The fringe of each half: one strand per strand width along its seam. Each strand leaves the seam lying over the other half,
     then is blown out and up by the air. Randomly spread, with the pattern's wave and true length.
 It is a drawing, not a physics simulation. Drawn by hand (project each patch, sort far to near, paint), as in the sea anemone tool.
@@ -73,8 +73,8 @@ def mesh(c, F, strand, n_strands, wave, wave_len, s0, s1, cuff_h, seed=11):
             pos = surf(np.array(a), z, r + 0.8)
             tang = np.array([-math.sin(a), math.cos(a), 0.0])            # round the cone, toward the half underneath
             beta_max = np.clip(math.radians(44 + 15 * lowfreq[i] + 12 * rng.normal()), math.radians(10), math.radians(80))
-            lean0 = math.radians(68 + 8 * rng.random())                  # starts lying over the other half ...
-            lean1 = math.radians(16 + 8 * lowfreq[i] + 6 * rng.normal())  # ... and is blown out from it
+            lean0 = math.radians(12 * rng.normal())                      # leaves the seam straight out ...
+            lean1 = math.radians(10 * lowfreq[i] + 8 * rng.normal())      # ... and flops a little to one side
             pts, tans = [pos.copy()], []
             for k in range(nseg):
                 u = (k + 0.5) / nseg

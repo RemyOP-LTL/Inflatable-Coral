@@ -1,19 +1,17 @@
-"""Flat pattern for the cone worm: TWO IDENTICAL HALVES with the fringe built in, joined by lap seams.
+"""Flat pattern for the cone worm: two identical halves, with a separate frill piece sandwiched in each side seam.
 
 The shape (all lengths in millimetres): a cone cut off flat at the tip, split down two sides (straight, or twisted round the cone).
-Each half has:
-  * edge B (fringe edge): the stitch line, a few mm of overlap beyond it, then the wavy round-ended fringe, held together by a
-    thin sacrificial strip that is cut off after sewing.
-  * edge A (under edge): the stitch line, an underlap that hides inside, and tiny air holes just inside the outside face, under the
-    other half's fringe, so the air blows that fringe out.
-  * pin holes on both stitch lines at matching places (groups of 1, 2, 3) to line the lap seam up, with wash-away tape.
-  * a normal seam allowance across the flat tip (sewn last, straight across like a pillowcase, allowance turned in).
-  * the cuff: part of the half (default), or a separate band (normal seam).
-The two halves are the same piece: half A's fringe lies over half B's holed edge and the other way round.
+Pieces:
+  * two identical halves, with a normal seam allowance down both sides and across the flat tip. Tiny air holes beside one seam.
+  * two identical frill pieces, each sandwiched between the halves in one side seam: a seam allowance, the stitch line, a small
+    solid band, then the wavy round-ended fringe held together by a thin sacrificial strip that is cut off afterwards.
+  * square tabs on both side edges of the halves, and matching ones on the frill pieces, to line the three layers up.
+  * the flat tip is sewn last, straight across like a pillowcase, allowance turned in.
+  * the cuff: part of each half (default), or a separate band (normal seam).
 
 Outputs, in the folder given with --out:
   <name>-detailed.pdf/.svg/.dxf   every line (cut, stitch lines, labels), true size in mm
-  <name>-outline.pdf/.svg/.dxf    only the cut lines for the laser (outlines, fringe gaps, air and pin holes), true size in mm
+  <name>-outline.pdf/.svg/.dxf    only the cut lines for the laser (outlines, fringe slits and gaps, air holes), true size in mm
   <name>.png, <name>-outline.png  the two previews, <name>-3d.png the inflated picture, <name>.txt the numbers and checks
 
 Run:  python3 spiral_cone.py --out some-folder
@@ -27,8 +25,7 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from shapely.geometry import LineString, MultiPoint, Point, Polygon
-from shapely.ops import substring
+from shapely.geometry import MultiPoint, Point, Polygon
 
 # ----------------------------------------------------------------------------- settings (millimetres)
 LENGTH = 250.0              # height from the cuff line to the flat tip
@@ -39,8 +36,7 @@ CUFF_IN_STRIP = 1           # 1 = the cuff is part of each half, with straight s
 TWIST_ON = 0                # 1 = the two seams twist round the cone
 TWIST_DEG = 90.0            # ASSUMED. How far the seams turn between the cuff line and the tip, in degrees
 SEAM = 12.0                 # normal seam allowance (tip, and cuff band)
-UNDERLAP = 12.0             # the holed edge reaches this far past its stitch line, inside
-LAP_OVER = 5.0              # ASSUMED. The fringe half reaches this far past the stitch line before the slits start
+FRILL_BAND = 2.0            # ASSUMED. Solid fabric on the frill piece between its stitch line and where the slits start
 FRILL_START = 30.0          # ASSUMED. Fringe starts this far up from the cuff line
 FRILL_END_FROM_TIP = 20.0   # ASSUMED. Fringe stops this far below the tip
 FRILL_LENGTH = 60.0         # how far the fringe strands reach
@@ -53,9 +49,7 @@ SACRIFICE_CONNECTOR_LENGTH = 1.5
 AIR_HOLE_DIAMETER = 0.5     # 0 = no air holes
 AIR_HOLE_SPACING = 6.0      # ASSUMED
 AIR_HOLE_OFFSET = 9.0       # ASSUMED. From the under edge's stitch line, onto the outside face
-PIN_HOLE_DIAMETER = 1.5     # alignment holes on the stitch lines (0 = none)
-PIN_SPACING = 40.0          # ASSUMED. One station about every this many mm
-TAB_COUNT = 4               # tabs sticking out of the under (non-fringe) edge of each half, evenly spaced (0 = none)
+TAB_COUNT = 4               # tabs along each side edge of the halves, evenly spaced; the frill pieces get the matching ones (0 = none)
 TAB_SIZE = 12.0             # tab width along the edge (same as the sea anemone)
 TAB_LENGTH = 12.0           # how far a tab reaches past the cut edge
 FABRIC_WIDTH = 1473.2       # ASSUMED usable fabric width, 58 in (bought in inches)
@@ -63,9 +57,9 @@ LASER_BED_SHORT = 609.6     # laser bed, short side (24 in)
 LASER_BED_LONG = 914.4      # laser bed, long side (36 in)
 
 NAMES = ["LENGTH", "BASE_DIAMETER", "TIP_DIAMETER", "CUFF_HEIGHT", "CUFF_IN_STRIP", "TWIST_ON", "TWIST_DEG", "SEAM",
-         "UNDERLAP", "LAP_OVER", "FRILL_START", "FRILL_END_FROM_TIP", "FRILL_LENGTH", "FRINGE_WIDTH", "FRILL_WAVE", "FRILL_WAVE_LENGTH",
+         "FRILL_BAND", "FRILL_START", "FRILL_END_FROM_TIP", "FRILL_LENGTH", "FRINGE_WIDTH", "FRILL_WAVE", "FRILL_WAVE_LENGTH",
          "SACRIFICE_STRIP_WIDTH", "SACRIFICE_CONNECTOR_WIDTH", "SACRIFICE_CONNECTOR_LENGTH", "AIR_HOLE_DIAMETER", "AIR_HOLE_SPACING",
-         "AIR_HOLE_OFFSET", "PIN_HOLE_DIAMETER", "PIN_SPACING", "TAB_COUNT", "TAB_SIZE", "TAB_LENGTH", "FABRIC_WIDTH", "LASER_BED_SHORT", "LASER_BED_LONG"]
+         "AIR_HOLE_OFFSET", "TAB_COUNT", "TAB_SIZE", "TAB_LENGTH", "FABRIC_WIDTH", "LASER_BED_SHORT", "LASER_BED_LONG"]
 
 
 def settings():
@@ -129,7 +123,7 @@ class Cone:
         return (self.r0 - np.asarray(z) * (self.r0 - self.r1) / self.L) / self.sing
 
     def theta_a(self, z):
-        """Angle round the cone of the under-edge seam (A) at height z. The fringe seam (B) is half a turn further."""
+        """Angle round the cone of side seam A at height z. Side seam B is half a turn further."""
         return self.twist * np.maximum(np.asarray(z, dtype=float), 0) / self.L           # no twist in the cuff
 
     def phi(self, theta):
@@ -257,20 +251,19 @@ def build():
         raise SystemExit("The fringe must start between the cuff line and 30 mm below the tip.")
     if FRILL_END_FROM_TIP < 0 or LENGTH - FRILL_END_FROM_TIP - FRILL_START < 20:
         raise SystemExit("The fringe needs at least 20 mm between where it starts and ends.")
-    if LAP_OVER < 1 or UNDERLAP < 3:
-        raise SystemExit("The lap needs at least 1 mm past the stitch line on the fringe half and 3 mm on the under half.")
+    if FRILL_BAND < 0 or SEAM < 3:
+        raise SystemExit("The seam allowance needs to be at least 3 mm, and the frill band can't be negative.")
     s0, s1 = c.s_of_z(FRILL_START), c.s_of_z(LENGTH - FRILL_END_FROM_TIP)
     flen = s1 - s0
     n = max(1, round(flen / max(FRINGE_WIDTH, 1.0)))
     strand = flen / n
-    reach = LAP_OVER + FRILL_LENGTH + (SACRIFICE_CONNECTOR_LENGTH + SACRIFICE_STRIP_WIDTH if SACRIFICE_STRIP_WIDTH > 0 else 0)
+    reach = FRILL_BAND + FRILL_LENGTH + (SACRIFICE_CONNECTOR_LENGTH + SACRIFICE_STRIP_WIDTH if SACRIFICE_STRIP_WIDTH > 0 else 0)
     if c.kappa * reach > 0.6:
         raise SystemExit("The seams twist too hard for a fringe this long: the strands would run into each other. Use less twist or a shorter fringe.")
-    # --- the body: between the under edge (A, pushed out by the underlap) and the fringe edge (B, pushed out by the lap),
-    #     cut off by the tip arc (plus seam allowance) and the bottom arc
+    # --- each half: between the two side stitch lines plus a seam allowance, cut off by the tip arc (plus allowance) and the bottom
     s_all = c.sg
-    a_line = c.at(0, s_all, -UNDERLAP)
-    b_line = c.at(1, s_all, LAP_OVER)
+    a_line = c.at(0, s_all, -SEAM)
+    b_line = c.at(1, s_all, SEAM)
     r_in = float(c.rho(LENGTH)) - SEAM
     body = Polygon(np.vstack([a_line, b_line[::-1]])).buffer(0)
     if c.built_in:                                  # bottom edge: the cuff line, moved straight down by the cuff height
@@ -280,71 +273,58 @@ def build():
     body = body.difference(Point(0, 0).buffer(r_in, 720))
     if body.geom_type != "Polygon":
         body = max(body.geoms, key=lambda g: g.area)
-    # --- tabs on the under edge, evenly spaced from the bottom edge to the tip stitch line
+    # --- tabs: evenly spaced, at the same places on both side edges (and on the frill pieces), so the layers line up
     n_tab = int(round(TAB_COUNT))
+    stations = []
     if n_tab > 0:
         if TAB_SIZE <= 0 or TAB_LENGTH <= 0:
             raise SystemExit("Tabs need a width and a length above zero (or set the number of tabs to 0).")
         if c.s_total / n_tab < 1.2 * TAB_SIZE:
             raise SystemExit("The tabs do not fit along the edge: use fewer or narrower tabs.")
-        for i in range(n_tab):
-            s = c.s_total * (i + 0.5) / n_tab
-            ss_ = np.linspace(s - TAB_SIZE / 2, s + TAB_SIZE / 2, 9)
-            tab = Polygon(np.vstack([c.at(0, ss_, 1.0 - UNDERLAP), c.at(0, ss_, -UNDERLAP - TAB_LENGTH)[::-1]]))   # overlaps the edge by 1 mm
-            body = body.union(tab)
-        if body.geom_type != "Polygon":
-            body = max(body.geoms, key=lambda g: g.area)
-    if body.interiors:
-        warn.append("The half's outline touches itself. Use less twist, a smaller underlap or a wider tip.")
-    # --- the fringe, mapped onto edge B and spliced into the outline
-    path, holes, slits = fringe(flen, n, FRILL_LENGTH)
+        stations = [c.s_total * (i + 0.5) / n_tab for i in range(n_tab)]
 
-    def to_flat(strip):
-        q = densify(strip)
-        return c.at(1, s0 + q[:, 0], LAP_OVER + q[:, 1])
-    fp = to_flat(path)
-    ring = LineString(body.exterior.coords)
-    d0, d1 = ring.project(Point(*c.at(1, s0, LAP_OVER)[0])), ring.project(Point(*c.at(1, s1, LAP_OVER)[0]))
-    lo, hi = sorted((d0, d1))
-    inner = list(substring(ring, lo, hi).coords)
-    outer = list(substring(ring, hi, ring.length).coords) + list(substring(ring, 0, lo).coords)
-    keep = outer if abs(LineString(inner).length - flen) < abs(LineString(outer).length - flen) else inner
-    end = np.array(keep[-1])
-    if np.hypot(*(end - fp[0])) > np.hypot(*(end - fp[-1])):
-        fp = fp[::-1]
-    k_ = np.array(keep)
-    near = (np.hypot(*(k_ - fp[0]).T) < 0.8) | (np.hypot(*(k_ - fp[-1]).T) < 0.8)   # the joins: the fringe path brings its own end points
-    k_ = k_[~near]
-    loop = np.vstack([k_, fp])
-    loop = loop[np.r_[True, np.hypot(*np.diff(loop, axis=0).T) > 1e-6]]           # no doubled-up points
-    loop = np.vstack([loop, loop[0]])
+    def tab(edge, s, side):                           # side -1 sticks out toward smaller angle, +1 toward larger; overlaps by 1 mm
+        ss_ = np.linspace(s - TAB_SIZE / 2, s + TAB_SIZE / 2, 9)
+        return Polygon(np.vstack([c.at(edge, ss_, side * (SEAM - 1.0)), c.at(edge, ss_, side * (SEAM + TAB_LENGTH))[::-1]]))
+    for s in stations:
+        body = body.union(tab(0, s, -1)).union(tab(1, s, 1))
+    if body.geom_type != "Polygon":
+        body = max(body.geoms, key=lambda g: g.area)
+    if body.interiors:
+        warn.append("The half's outline touches itself. Use less twist, a smaller seam allowance or a wider tip.")
+    loop = np.array(body.exterior.coords)
     half = Piece("half")
     half.add("cut", loop)
-    for hp in holes + slits:
-        half.add("cut", to_flat(hp))
-    # --- air holes on the under edge, under the other half's fringe
+    # --- air holes beside side seam A, to blow on the frill
     n_air = 0
     if AIR_HOLE_DIAMETER > 0:
-        if AIR_HOLE_OFFSET < LAP_OVER + 1:
-            raise SystemExit(f"The air holes must sit more than {LAP_OVER + 1:g} mm from the stitch line, or the other half covers them.")
+        if AIR_HOLE_OFFSET < AIR_HOLE_DIAMETER + 2:
+            raise SystemExit("The air holes need to sit at least 2 mm clear of the stitch line.")
         if AIR_HOLE_SPACING < AIR_HOLE_DIAMETER + 1:
             raise SystemExit("The air holes are too close together.")
         for s in np.arange(s0 + AIR_HOLE_SPACING / 2, s1, AIR_HOLE_SPACING):
             half.add("cut", circle(c.at(0, s, AIR_HOLE_OFFSET)[0], AIR_HOLE_DIAMETER))
             n_air += 1
-    # --- pin holes on both stitch lines, at the same places: groups of 1, 2, 3, 1, 2, 3 ...
-    n_pin_st = 0
-    if PIN_HOLE_DIAMETER > 0:
-        if PIN_SPACING < 15:
-            raise SystemExit("Pin hole stations need to be at least 15 mm apart.")
-        k = max(1, int((c.s_total - 30) // PIN_SPACING) + 1)
-        for i, s in enumerate(np.linspace(15, c.s_total - 15, k + 1 if k > 1 else 2)):
-            cnt = i % 3 + 1
-            for j in range(cnt):
-                sj = s + (j - (cnt - 1) / 2) * 4.0
-                for edge in (0, 1):
-                    half.add("cut", circle(c.at(edge, sj, 0.0)[0], PIN_HOLE_DIAMETER))
-            n_pin_st += 1
+    # --- the frill piece, drawn along side seam B: allowance, stitch line, band, fringe
+    path, holes, slits = fringe(flen, n, FRILL_LENGTH)
+
+    def to_flat(strip):
+        q = densify(strip)
+        return c.at(1, s0 + q[:, 0], FRILL_BAND + q[:, 1])
+    back = -(FRILL_BAND + SEAM)                                                   # the allowance edge
+    shape = Polygon(to_flat(path + [[flen, back], [0.0, back], [0.0, 0.0]])).buffer(0)
+    for s in stations:
+        if s0 + TAB_SIZE / 2 <= s <= s1 - TAB_SIZE / 2:
+            shape = shape.union(tab(1, s, -1))
+    if shape.geom_type != "Polygon":
+        shape = max(shape.geoms, key=lambda g: g.area)
+    frill = Piece("frill")
+    frill.add("cut", np.array(shape.exterior.coords))
+    for hp in holes + slits:
+        frill.add("cut", to_flat(hp))
+    fs = np.linspace(s0, s1, 200)
+    frill.add("sew", c.at(1, fs, 0.0))
+    frill.add("label", c.at(1, (s0 + s1) / 2, -SEAM / 2), "FRILL")
     # --- stitch lines, cuff line, labels
     ss = np.linspace(0, c.s_total, 400)
     half.add("sew", c.at(0, ss, 0.0))
@@ -359,11 +339,20 @@ def build():
     else:
         half.add("sew", arc(0.0))
     sm = c.s_total * 0.45
-    half.add("label", c.at(0, sm, 26.0), "A: under edge")
-    half.add("label", c.at(1, sm, -26.0), "B: fringe edge")
+    half.add("label", c.at(0, sm, 26.0), "side A (air holes)" if n_air else "side A")
+    half.add("label", c.at(1, sm, -26.0), "side B")
     second = Piece("half2")
     second.items = list(half.items)
-    pieces = [half, second]
+    d = c.at(1, s1, 0.0)[0] - c.at(1, s0, 0.0)[0]                                  # stand the frill piece upright on the sheet
+    t = -math.pi / 2 - math.atan2(d[1], d[0])
+    R = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
+    frill.items = [(k_, a_ @ R.T, t_) for k_, a_, t_ in frill.items]
+    for k_, a_, t_ in frill.items:
+        if k_ == "cut" and np.allclose(a_[0], a_[-1]):
+            a_[-1] = a_[0]                                                       # close loops exactly (rotating can leave a 1e-15 gap)
+    frill2 = Piece("frill2")
+    frill2.items = list(frill.items)
+    pieces = [half, second, frill, frill2]
     if not c.built_in:
         pieces.append(cuff_band(warn))
     # --- numbers and checks
@@ -379,7 +368,7 @@ def build():
         warn.append("The fringe is longer than half way round the cone near its top, so it reaches past the other seam there (soft fringe, may be fine).")
     info = dict(warnings=warn, F=FRILL_LENGTH, strand=strand, n_slits=n, s0=s0, s1=s1, frill_len=flen, seam_total=c.s_total,
                 turns=abs(c.twist) / (2 * math.pi), half_angle=math.degrees(math.asin(c.sing)), bbox=(float(size[0]), float(size[1])),
-                tight=(sides[0], sides[1]), n_air=n_air, n_pin=n_pin_st, tip_flat=math.pi * TIP_DIAMETER / 2,
+                tight=(sides[0], sides[1]), n_air=n_air, frill_box=(float(bounds(frill)[2] - bounds(frill)[0]), float(bounds(frill)[3] - bounds(frill)[1])), tip_flat=math.pi * TIP_DIAMETER / 2,
                 d_open=BASE_DIAMETER, pieces=len(pieces))
     cut = Polygon(loop)
     sheets = nest_sheets(cut, pieces)
@@ -391,20 +380,20 @@ def build():
 
 
 def report(info):
-    L = ["CONE WORM, TWO HALVES: flat pattern numbers (millimetres)", "", "Settings:"]
+    L = ["CONE WORM, TWO HALVES AND TWO FRILLS: flat pattern numbers (millimetres)", "", "Settings:"]
     L += [f"  {k:<28} {v:g}" for k, v in settings().items()]
     L += ["", "Results:",
-          f"  Pieces to cut                 2 identical halves" + ("" if CUFF_IN_STRIP else " + 1 cuff band"),
+          f"  Pieces to cut                 2 identical halves + 2 identical frills" + ("" if CUFF_IN_STRIP else " + 1 cuff band"),
           f"  Each half, cut size           box {info['bbox'][0]:.0f} x {info['bbox'][1]:.0f} mm, tightest rectangle {info['tight'][0]:.0f} x {info['tight'][1]:.0f} mm",
           f"  Seam length (each side)       {info['seam_total']:.0f} mm from the bottom edge to the tip stitch line",
           f"  Cone half-angle               {info['half_angle']:.1f} deg",
           "  Seams                         " + (f"twisted {TWIST_DEG:g} deg from the cuff line to the tip" if TWIST_ON else "straight"),
           f"  Flat tip                      sewn straight across, {info['tip_flat']:.0f} mm wide, {SEAM:g} mm allowance turned in",
-          f"  Fringe (each half)            {info['frill_len']:.0f} mm of seam, {info['n_slits']} strands {info['strand']:.1f} mm wide, {info['F']:.0f} mm long",
-          f"  Lap seam                      {UNDERLAP:g} mm underlap, {LAP_OVER:g} mm past the stitch line on the fringe half",
-          f"  Tabs (each half)              " + (f"{int(round(TAB_COUNT))} on the under edge, {TAB_SIZE:g} x {TAB_LENGTH:g} mm" if TAB_COUNT >= 0.5 else "none"),
+          f"  Frill piece, cut size         box {info['frill_box'][0]:.0f} x {info['frill_box'][1]:.0f} mm",
+          f"  Fringe (each frill)           {info['frill_len']:.0f} mm of seam, {info['n_slits']} strands {info['strand']:.1f} mm wide, {info['F']:.0f} mm long",
+          f"  Side seams                    {SEAM:g} mm allowance; frill sandwiched between the halves, slits start {FRILL_BAND:g} mm past the stitch line",
+          f"  Tabs (each half)              " + (f"{int(round(TAB_COUNT))} on each side edge (matching ones on the frills), {TAB_SIZE:g} x {TAB_LENGTH:g} mm" if TAB_COUNT >= 0.5 else "none"),
           f"  Air holes (each half)         " + (f"{info['n_air']} of {AIR_HOLE_DIAMETER:g} mm, {AIR_HOLE_OFFSET:g} mm from the stitch line" if info["n_air"] else "none"),
-          f"  Pin holes                     " + (f"{info['n_pin']} stations on each stitch line (groups of 1, 2, 3), {PIN_HOLE_DIAMETER:g} mm" if info["n_pin"] else "none"),
           "  Cuff                          " + (f"part of each half, {CUFF_HEIGHT:g} mm tall, straight sides, {info['d_open']:.0f} mm across"
                                               if CUFF_IN_STRIP else f"separate cylinder band {CUFF_HEIGHT:g} mm tall, {BASE_DIAMETER:g} mm across"),
           ""]
@@ -433,7 +422,7 @@ def layout(pieces):
     return place
 
 
-TITLES = {"half": "HALF 1 (cut 2, identical)", "half2": "HALF 2", "cuff": "CUFF BAND (cut 1)"}
+TITLES = {"half": "HALF 1 (cut 2, identical)", "half2": "HALF 2", "frill": "FRILL 1 (cut 2)", "frill2": "FRILL 2", "cuff": "CUFF BAND (cut 1)"}
 
 
 def _size(group):
@@ -616,7 +605,7 @@ def _draw(path, cut, pieces, detailed):
     ax.set_xlabel("mm"); ax.set_ylabel("mm")
     sx = ax.secondary_xaxis("top", functions=(lambda v: v / 25.4, lambda v: v * 25.4)); sx.set_xlabel("inches")
     sy = ax.secondary_yaxis("right", functions=(lambda v: v / 25.4, lambda v: v * 25.4)); sy.set_ylabel("inches")
-    ax.set_title("Red = cut, blue dashed = stitch lines. Pin holes on the stitch lines line the lap seam up." if detailed
+    ax.set_title("Red = cut, blue dashed = stitch lines. Tabs line the halves and frills up." if detailed
                  else "Laser cut view: only the lines the laser follows", fontsize=10)
     fig.tight_layout()
     fig.savefig(path, dpi=130)

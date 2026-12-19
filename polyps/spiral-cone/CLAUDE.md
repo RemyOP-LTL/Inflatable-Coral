@@ -4,14 +4,14 @@ The "cone worm" polyp: flat pattern tool and Mac app (`~/Applications/Cone Worm.
 
 **2026-12-16: Remy replaced the design.** The spiral-strip cone (one wound strip, sewn-on frill) was "a nightmare to sew". The old code, notes and outputs are at git tag `polyp-2026-11-15-spiral-cone-v1`. The folder and file names still say "spiral" so the app's Refresh button and saved commands keep working.
 
-## The design now (Remy, 2026-12-16)
-- A cone cut off flat at the tip, made of **two identical halves** with the fringe cut as part of each half, joined by **lap seams**.
-- Each half: fringe edge (stitch line, a few mm of lap, then wavy round-ended strands with a cut-off sacrificial strip) and under edge (underlap inside, tiny air holes that blow the other half's fringe).
-- **Tip:** sewn last, straight across like a pillowcase, seam allowance turned in.
-- **Seams:** straight or twisted (switch + twist in degrees, greyed out when off).
-- **Cuff (Remy, 2026-12-18):** straight sides at the cuff line diameter. Built into each half (default): the sides run straight down, so every ring is the cuff line size, though one flat piece cannot be an exact cylinder under a cone (a slight ripple at the cuff line is possible; untested). Separate cuff: a true cylinder band.
-- **Tabs (Remy, 2026-12-18):** 4 square tabs (12 x 12 mm) sticking out of the under edge of each half, evenly spaced; count and size are settings.
-- **Alignment:** pin holes on both stitch lines at matching places, in groups of 1, 2, 3. Suggested with wash-away basting tape.
+## The design now (Remy, 2026-12-19)
+The lap seam with built-in fringe was dropped: that seam on two edges of a narrow tube isn't really sewable (tag `polyp-2026-11-15-spiral-cone-v4`).
+- A cone cut off flat at the tip: **two identical halves** with a normal seam allowance down both sides and across the tip.
+- **Two identical frill pieces**, one sandwiched between the halves in each side seam: allowance, stitch line, 2 mm solid band, wavy round-ended strands, cut-off sacrificial strip. Slits are single lines, cut once.
+- **Tabs:** 4 along each side edge of the halves (12 x 12 mm), with matching ones on the frills. No pin holes.
+- **Air holes:** kept, beside one side seam of each half (diameter 0 turns them off).
+- **Tip:** sewn last, straight across like a pillowcase, allowance turned in.
+- **Seams:** straight or twisted. **Cuff:** straight sides at the cuff line diameter, built into the halves (default) or a separate cylinder band. A built-in cuff may ripple slightly at the cuff line.
 
 ## Files
 - `spiral_cone.py`: all the pattern maths and the PDF/DXF/SVG writers. `python3 spiral_cone.py --out folder`; `CONE="TWIST_ON=1,..."` changes settings.
@@ -21,7 +21,7 @@ The "cone worm" polyp: flat pattern tool and Mac app (`~/Applications/Cone Worm.
 - `snapshots/old-design/` (local only): snapshots of the old design. They do not load into the new one.
 
 ## Defaults that are guesses (ask Remy)
-Tip diameter 30 mm, lap past stitch line 5 mm, underlap 12 mm, frill from 30 mm up to 20 mm below the tip, strand length 60 mm, air holes 0.5 mm every 6 mm at 9 mm from the stitch line, pin stations every 40 mm, twist 90 degrees. Fabric width 58 in.
+Tip diameter 30 mm, seam allowance 12 mm, frill band 2 mm, frill from 30 mm up to 20 mm below the tip, strand length 60 mm, air holes 0.5 mm every 6 mm at 9 mm from the stitch line, twist 90 degrees. Fabric width 58 in.
 
 ## Checked (2026-12-16)
 - Outline is a clean closed loop for straight, twisted (90, 150, 180 degrees), both cuff types and several sizes.
@@ -33,7 +33,7 @@ Tip diameter 30 mm, lap past stitch line 5 mm, underlap 12 mm, frill from 30 mm 
 - Nothing has been cut or sewn. Whether 0.5 mm air holes cut cleanly and move the fringe is untested.
 
 ## Next
-Cut and sew a test pair; adjust air holes, lap and fringe length from what it does.
+Sew a test worm; see whether the air holes still do anything now that no fringe lies over them.
 
 ## Settings are remembered (added 2026-12-18, Remy's request)
 The page writes changed settings to `last-settings.json` (not in git) and loads them on opening, so Refresh tool and reopening keep them. Only values that differ from the starting values are stored, so new starting values still apply.
