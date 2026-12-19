@@ -27,6 +27,9 @@ String-pull simulation and pull force, the letter-page paper prototype (`FIT_LET
 ## Known about the original
 Remy's prototype did not work as hoped and took a lot of sewing. Ask before redesigning. Options to offer (not applied): the six-finger tool's hourglass body halves, and its rounded webbing curve between fingers.
 
+## Remy's chosen config (2026-12-19)
+Focusing on **4 fingers** (5 is too much sewing). `FIVEFINGER="FINGERS=4,TUBE_DIAMETER=100,EASE=10,SPLAY=60"`, everything else as shipped (tabs on both seams, 7.5 mm notches). Not yet made the app's starting values. Nothing sewn yet.
+
 ## Next
 - Remy to choose whether tabs should be the default.
 - Ask what did not work in the prototype before changing the shape.
